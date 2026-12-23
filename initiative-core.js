@@ -50,7 +50,8 @@
 
   // Mutates c. Temp HP soaks first; it still counts as damage taken for
   // concentration. Returns { taken, absorbed, downed, concentrationDC }.
-  function applyDamage(c, amount) {
+  // crit matters only at 0 HP, where it costs two death saves instead of one.
+  function applyDamage(c, amount, crit) {
     const amt = Math.max(0, int(amount, 0));
     const out = { taken: amt, absorbed: 0, downed: false, concentrationDC: null };
     if (!amt) return out;
@@ -65,7 +66,7 @@
       const ds = c.deathSaves || (c.deathSaves = { ok: 0, fail: 0 });
       // Leftover damage at 0 HP >= max HP is instant death.
       if (through - before >= c.maxHp) ds.fail = 3;
-      else if (before === 0) { ds.fail = Math.min(3, ds.fail + 1); ds.ok = 0; }
+      else if (before === 0) { ds.fail = Math.min(3, ds.fail + (crit ? 2 : 1)); ds.ok = 0; }
     }
     out.downed = before > 0 && c.hp === 0;
 

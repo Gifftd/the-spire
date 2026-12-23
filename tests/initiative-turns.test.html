@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>initiative-turns tests</title></head>
+<body>
+<pre id="out"></pre>
+<script src="../crucible-parser.js"></script>
+<script src="../initiative-core.js"></script>
+<script src="../initiative-turns.js"></script>
+<script>
+const T = MonsterTurns;
+const log = m => document.getElementById('out').textContent += m + '\n';
+let failed = 0, passed = 0;
+function eq(actual, expected, label) {
+  const a = JSON.stringify(actual), e = JSON.stringify(expected);
+  if (a === e) { passed++; log('✓ ' + label); }
+  else { failed++; log('✗ ' + label + '\n    expected ' + e + '\n    actual   ' + a); }
+}
+const mk = over => InitiativeCore.normalize(Object.assign({ id: 1, name: 'X', type: 'enemy', hp: 10, maxHp: 10 }, over));
+// Scripted dice: seq(20, [15, 3]) makes a d20 show 15, then 3.
+const seq = (sides, faces) => { let i = 0; return () => (faces[i++ % faces.length] - 1) / sides + 1e-9; };
+
+// ── stat block → kit (invented monster) ──
+const drake = {
+  name: 'Test Drake', pb: 3,
+  abilities: { str: { mod: 4, save: 4 }, dex: { mod: 1, save: 5 }, con: { mod: 3 } },
+  traits: [
+    { name: 'Legendary Resistance (3/Day, or 4/Day in Lair)', body: '' },
+    { name: 'Magic Resistance', body: '' },
+    { name: 'Regeneration', body: 'The drake regains 10 hit points at the start of its turn. If the drake takes acid or fire damage, this trait does not function.' },
+  ],
+  actions: [
+    { name: 'Multiattack', body: 'The drake makes one Bite attack and two Claw attacks.' },
+    { name: 'Bite', body: 'Melee Attack Roll: + 7, reach 5 ft. Hit: 11 (2d6 + 4) Piercing damage plus 3 (1d6) Fire damage.' },
+    { name: 'Claw', body: 'Melee Attack Roll: +7, reach 5 ft. Hit: 1 (1d4 \u2212 1) Slashing damage.' },
+    { name: 'Nip', body: 'Melee Attack Roll: +2, reach 5 ft. Hit: 1 Piercing damage.' },
+    { name: 'Spirit Bolt', body: 'Ranged Attack Roll: +5, range 60 ft. Hit: 7 (1d8 + 3) Necrotic or Radiant damage.' },
+    { name: 'Fire Breath (Recharge 5\u20136)', body: 'Dexterity Saving Throw: DC 15, each creature in a 30-foot Cone. Failure: 21 (6d6) Fire damage. Success: Half damage.' },
+    { name: 'Roar (2/Day)', body: 'The drake roars loudly.' },
+  ],
+  legendaryActions: [
+    { name: 'Legendary Action Uses: 3 (4 in Lair)', body: 'Immediately after another creature\u2019s turn...' },
+    { name: 'Pounce', body: 'The drake moves up to half its Speed, and it makes one Bite attack.' },
+    { name: 'Wing Beat (Costs 2 Actions)', body: 'The drake beats its wings.' },
+  ],
+  villainActions: [{ name: 'Action 1: Doom', body: 'Something dreadful happens.' }],
+  resistances: ['Cold', 'Bludgeoning', 'Piercing', 'And Slashing from Nonmagical Weapons'],
+  damageImmunities: ['fire', 'Charmed'], vulnerabilities: ['Thunder'], conditionImmunities: ['Exhausted', 'charmed'],
+};
+const before = JSON.stringify(drake);
+const kit = T.buildKit(drake);
+const get = (g, label) => kit.groups.find(x => x.key === g).items.find(i => i.label === label);
+eq(JSON.stringify(drake), before, 'the stat block is not modified');
+eq(kit.groups.map(g => g.key), ['action', 'legendary', 'villain'], 'empty groups are left out');
+eq([get('action', 'Bite').toHit, get('action', 'Bite').damage.map(d => d.type)], [7, ['piercing', 'fire']], 'attack: bonus and both damage types');
+eq([get('action', 'Claw').damage[0].dice, get('action', 'Claw').damage[0].mod], ['1d4', -1], 'typographic minus is read');
+eq(get('action', 'Nip').damage, [{ dice: null, mod: 1, type: 'piercing', when: '' }], 'flat damage without dice');
+eq(get('action', 'Spirit Bolt').damage, [{ dice: '1d8', mod: 3, type: 'necrotic', when: '' }], 'a choice of damage types takes the first');
+const breath = get('action', 'Fire Breath');
+eq([breath.kind, breath.ability, breath.dc, breath.half, breath.limit], ['save', 'dex', 15, true, { type: 'recharge', min: 5, max: 1 }], 'breath weapon: save, DC, half, recharge');
+eq([get('action', 'Roar').kind, get('action', 'Roar').limit.max], ['text', 2], 'unreadable ability stays as text but keeps its uses');
+eq(get('action', 'Multiattack').plan, [{ names: ['Bite'], count: 1 }, { names: ['Claw'], count: 2 }], 'multiattack plan');
+eq([kit.legendaryMax, kit.legendaryResistance, kit.magicResistance], [3, 3, true], 'legendary uses and resistances, magic resistance');
+eq(get('legendary', 'Pounce').plan, [{ names: ['Bite'], count: 1 }], 'legendary action points at the real attack');
+eq(get('legendary', 'Wing Beat').cost, 2, 'legendary action cost');
+eq([get('villain', '1. Doom').limit.max], [1], 'villain actions are once per fight');
+eq([kit.regeneration.amount, kit.regeneration.suppressedBy], [10, ['acid', 'fire']], 'regeneration');
+eq(T.buildKit(null).groups, [], 'no stat block: empty kit');
+
+const one = body => T.buildKit({ actions: [{ name: 'A', body }] }).groups[0].items[0];
+const when = body => one(body).damage.map(d => d.when);
+eq(when('Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Piercing damage plus 7 (2d6) Poison damage.'), ['', ''], 'plain extra damage always applies');
+eq(when('Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Piercing damage. If it moved 20+ feet straight toward the target, the target takes an extra 9 (2d8) Piercing damage.'), ['', 'extra'], 'charge damage is optional');
+eq(when('Melee Attack Roll: +5, reach 5 ft. Hit: 4 (1d4 + 2) Slashing damage, or 9 (3d4 + 2) Slashing damage if it moved 30+ feet.'), ['', 'instead'], '"or" damage replaces the base');
+eq(when('Constitution Saving Throw: DC 12, one creature. Failure: 10 (3d6) Acid damage, and the target takes 7 (2d6) Acid damage at the start of each of its turns. It then takes 5 (1d10) Fire damage.')[2], 'extra', 'later damage on a failed save is optional');
+const swap = T.rollParts(one('Melee Attack Roll: +5, reach 5 ft. Hit: 4 (1d4 + 2) Slashing damage, or 9 (3d4 + 2) Slashing damage if it moved 30+ feet.').damage);
+T.togglePart(swap, 1);
+eq(swap.map(p => p.on), [false, true], 'choosing the alternative drops the base damage');
+eq(one('Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Piercing damage. If it charged, the target has the Prone condition.').riderSure, false, 'a conditional rider is not applied by default');
+
+// ── limits ──
+let c = mk();
+T.spend(c, breath);
+eq(T.usesLeft(c, breath), 0, 'recharge ability is spent');
+eq(T.startTurn(c, seq(6, [4])), [{ key: breath.key, roll: 4, back: false }], 'recharge fails on a 4');
+eq(T.startTurn(c, seq(6, [5]))[0].back, true, 'recharges on a 5');
+eq([T.usesLeft(c, breath), T.startTurn(c, seq(6, [5])).length], [1, 0], 'back and no longer rolled for');
+T.spend(c, get('action', 'Roar'));
+T.startTurn(c, seq(6, [6]));
+eq(T.usesLeft(c, get('action', 'Roar')), 1, 'per-day uses do not come back on a new turn');
+T.restore(c, get('action', 'Roar'));
+eq(T.usesLeft(c, get('action', 'Roar')), 2, 'restore gives the uses back');
+T.spend(c, get('legendary', 'Wing Beat'));
+eq(c.res.legendary, 2, 'legendary cost is charged');
+T.startTurn(c);
+eq(c.res.legendary, 0, 'legendary actions refresh at the start of its turn');
+
+// ── attacks ──
+eq([T.attackResult(1, 30, 10), T.attackResult(20, -5, 30), T.attackResult(9, 7, 16), T.attackResult(8, 7, 16)], ['miss', 'crit', 'hit', 'miss'], 'nat 1, nat 20, meets AC, below AC');
+eq(T.attackResult(12, 5, 10, true), 'crit', 'hits on a paralyzed target up close are critical');
+eq([T.rollD20(1, seq(20, [4, 17])), T.rollD20(-1, seq(20, [4, 17]))], [{ d20: 17, dropped: 4 }, { d20: 4, dropped: 17 }], 'advantage and disadvantage');
+const plain = mk(), prone = mk({ conditions: ['Prone'] });
+eq([T.attackMode(plain, prone, 'melee').mode, T.attackMode(plain, prone, 'ranged').mode], [1, -1], 'prone: melee advantage, ranged disadvantage');
+eq(T.attackMode(mk({ conditions: ['Poisoned'] }), prone, 'melee').mode, 0, 'advantage and disadvantage cancel');
+eq(T.rollParts([{ dice: '2d6', mod: 4, type: 'fire' }], seq(6, [3, 5, 6, 1])), [{ type: 'fire', when: '', on: true, base: 12, crit: 7 }], 'critical dice are rolled apart, without the modifier');
+
+// ── saves ──
+eq(T.saveMode(mk({ conditions: ['Stunned'] }), 'dex').autoFail, 'stunned', 'stunned fails Dexterity saves');
+eq(T.saveMode(mk({ conditions: ['Stunned'] }), 'wis').autoFail, '', 'but not Wisdom');
+eq(T.saveMode(mk({ conditions: ['Restrained'] }), 'dex').mode, -1, 'restrained: disadvantage on Dexterity saves');
+eq([T.saveBonus(drake, 'dex'), T.saveBonus(drake, 'con'), T.saveBonus(drake, 'wis'), T.saveBonus(null, 'dex')], [5, 3, null, null], 'save bonus, falling back to the modifier');
+
+// ── damage types ──
+const dmg = (parts, o) => T.resolveDamage(drake, parts, o).total;
+eq([dmg([{ amount: 20, type: 'fire' }]), dmg([{ amount: 21, type: 'cold' }]), dmg([{ amount: 5, type: 'thunder' }])], [0, 10, 10], 'immune, resistant (rounded down), vulnerable');
+eq(T.resolveDamage(drake, [{ amount: 9, type: 'slashing' }]), { total: 9, notes: ['may resist: nonmagical slashing'] }, 'nonmagical resistance is flagged, not applied');
+eq(dmg([{ amount: 21, type: 'cold' }, { amount: 7, type: 'acid' }], { half: true }), 8, 'saved for half, then resistance, per type');
+eq([dmg([{ amount: 10, type: 'fire' }], { scale: 1 }), dmg([{ amount: 9, type: 'acid' }], { scale: 0.5 })], [10, 4], 'the DM can overrule the stat block');
+eq(T.resolveDamage(null, [{ amount: 12, type: 'fire' }]).total, 12, 'no stat block: full damage');
+eq([T.immuneTo(drake, 'Exhaustion'), T.immuneTo(drake, 'Charmed'), T.immuneTo(drake, 'Prone')], [true, true, false], 'condition immunities');
+eq(['14 fire', '14f', '9', 'x', '7 zz', '5 co'].map(T.parseAmount).map(a => a && [a.amount, a.type]), [[14, 'fire'], [14, 'fire'], [9, ''], null, null, [5, 'cold']], 'typed amounts');
+
+log(failed ? `\n${failed} FAILED, ${passed} passed` : `\nALL PASS (${passed})`);
+</script>
+</body></html>

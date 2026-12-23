@@ -88,6 +88,10 @@ s = st([mk(1, { init: 10, initMod: 1 }), mk(2, { init: 10, initMod: 4 }), mk(3, 
 C.sort(s);
 eq(s.combatants.map(x => x.id), [2, 3, 1], 'ties: modifier, then PCs');
 
+c = mk(1, { type: 'pc', hp: 0 });
+C.applyDamage(c, 3, true);
+eq(c.deathSaves.fail, 2, 'a critical hit at 0 HP is two failed death saves');
+
 // ── naming ──
 eq(C.nextNames('Goblin', 1, []), ['Goblin'], 'single: no number');
 eq(C.nextNames('Goblin', 2, []), ['Goblin 1', 'Goblin 2'], 'group: numbered');
