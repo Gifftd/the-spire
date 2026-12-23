@@ -351,6 +351,54 @@ test('canDelete: anonymous viewer cannot delete', () => {
   assertEq(InitiativeNotes.canDeleteNote(sampleNote, { role: 'player' }), false);
 });
 
+// ─────── player actions ───────
+const bo = { id: 'char_bo', name: 'Bo' };
+const fight = (over, boOver) => Object.assign({
+  mode: 'combat', round: 2, activeIndex: 1, fight: 'f1', allow: { hp: true, turn: true },
+  combatants: [{ id: 1, type: 'enemy', name: 'Ogre' },
+    Object.assign({ id: 2, type: 'pc', name: 'Bo', characterId: 'char_bo', hp: 12 }, boOver),
+    { id: 3, type: 'pc', name: 'Vex', characterId: 'char_vex', hp: 0 }, { id: 4, hidden: true }],
+}, over);
+const act = (s, kind, value, who = bo) => { const r = InitiativeNotes.validateAction(s, who, { kind, value }); return r.ok ? r.action : r.error; };
+
+test('action: damage is aimed at the player\'s own character', () => {
+  assertEq(act(fight(), 'dmg', 5), { kind: 'dmg', combatantId: '2', fight: 'f1', value: 5 });
+});
+test('action: refused unless the DM allows it', () => {
+  assertEq(act(fight({ allow: { turn: true } }), 'dmg', 5), 'the DM is tracking HP');
+  assertEq(act(fight({ allow: undefined }), 'end'), 'the DM is running the turns');
+  assertEq(act(fight(), 'init', 15), 'the DM is not taking initiative right now');
+  assertEq(act(fight({ mode: 'lobby', allow: { init: true } }), 'init', 15).value, 15);
+});
+test('action: only whole numbers in range', () => {
+  [0, -3, 1.5, 1000, '5', NaN, null].forEach(v => assertEq(act(fight(), 'dmg', v), 'enter a whole number'));
+  assertEq(act(fight(), 'temp', 0).value, 0);
+});
+test('action: only your own turn can be ended, and it names the turn', () => {
+  assertEq(act(fight(), 'end').turn, '2:2');
+  assertEq(act(fight({ activeIndex: 0 }), 'end'), 'it is not your turn');
+});
+test('action: death saves only at 0 HP', () => {
+  assertEq(act(fight(), 'save', 12), 'you are not at 0 HP');
+  assertEq(act(fight({}, { hp: 0 }), 'save', 12).value, 12);
+  assertEq(act(fight({}, { hp: 0 }), 'save', 21), 'enter the number on the d20');
+});
+test('action: characters not on the board (or hidden, or enemies with your name) are refused', () => {
+  const none = 'your character is not in this fight';
+  assertEq(act(fight(), 'dmg', 5, { id: 'char_x', name: 'Mira' }), none);
+  assertEq(act(fight({}, { hidden: true }), 'dmg', 5), none);
+  assertEq(act(fight(), 'dmg', 5, { id: 'char_x', name: 'Ogre' }), none);
+});
+test('action: a hand-typed PC is matched by name, a linked one never is', () => {
+  assertEq(act(fight({}, { characterId: undefined, name: ' bo ' }), 'heal', 3).combatantId, '2');
+  assertEq(act(fight(), 'heal', 3, { id: 'char_other', name: 'Bo' }), 'your character is not in this fight');
+});
+test('filter: in the lobby players see only PCs, the DM sees all', () => {
+  const s = fight({ mode: 'lobby' });
+  assertEq(InitiativeNotes.filterInitiativeState(s, null).combatants.map(c => c.id), [2, 3]);
+  assertEq(InitiativeNotes.filterInitiativeState(s, { role: 'dm' }).combatants.length, 4);
+});
+
 test('canDelete: missing note → false (safe default)', () => {
   assertEq(InitiativeNotes.canDeleteNote(null, { role: 'dm' }), false);
 });

@@ -91,6 +91,17 @@
     if (c.condTimers) delete c.condTimers[cond];
   }
 
+  // Mutates c: a death saving throw, from the number on the d20. Returns
+  // 'up' | 'stable' | 'dead' | 'ok' | 'fail', or null if none is due.
+  function deathSave(c, d20) {
+    const ds = c.deathSaves || (c.deathSaves = { ok: 0, fail: 0 });
+    if (c.type !== 'pc' || c.hp > 0 || ds.ok >= 3 || ds.fail >= 3) return null;
+    if (d20 >= 20) { applyHeal(c, 1); return 'up'; }
+    if (d20 >= 10) { ds.ok++; return ds.ok >= 3 ? 'stable' : 'ok'; }
+    ds.fail = Math.min(3, ds.fail + (d20 <= 1 ? 2 : 1));
+    return ds.fail >= 3 ? 'dead' : 'fail';
+  }
+
   // Highest first; ties go to the higher modifier, then PCs. Stable, so a
   // hand-ordered tie survives a re-sort.
   function compareInit(a, b) {
@@ -230,6 +241,8 @@
         if (pc) {
           row.tempHp = c.tempHp || 0;
           row.deathSaves = c.deathSaves;
+          if (c.initIn) row.initIn = true;
+          if (c.ready) row.ready = true;
           if (c.characterId) row.characterId = c.characterId;
         }
         return row;
@@ -238,7 +251,7 @@
   }
 
   const api = {
-    normalize, isOut, applyDamage, applyHeal, removeCondition, compareInit,
+    normalize, isOut, applyDamage, applyHeal, deathSave, removeCondition, compareInit,
     keepingActive, sort, insertByInit, remove, step, tickTimers, nextNames, playerView,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

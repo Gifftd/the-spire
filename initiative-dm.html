@@ -539,6 +539,14 @@ body {
 .turn-info b { color: var(--c-brass-bright); font-weight: 600; }
 .shortcuts { font-size: 0.8rem; color: var(--c-ink-light); line-height: 1.7; }
 .shortcuts kbd { font-family: var(--font-mono); font-size: 0.7rem; border: 1px solid var(--c-border-light); border-radius: 3px; padding: 0 5px; color: var(--c-ink); }
+/* ── Players' phones ── */
+.ask-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 0.8rem; color: var(--c-ink-light); font-size: 0.92rem; }
+.ask-status { color: var(--c-brass-bright); }
+.allow-row { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 7px; font-size: 0.9rem; line-height: 1.3; color: var(--c-ink-light); cursor: pointer; }
+.allow-row input { margin-top: 2px; accent-color: var(--c-brass); }
+.cond-chip.is-ready { color: var(--c-success); border-color: var(--c-success); background: rgba(95,179,129,0.12); }
+.notice.is-done { border-left-color: var(--c-teal-bright); background: rgba(74,149,149,0.14); }
+
 /* ── Turn panel ── */
 .turn-panel { position: sticky; top: calc(var(--bar-h, 58px) + 6px); z-index: 80; max-height: min(56vh, 560px); overflow-y: auto; background: var(--c-surface-2); border: 1px solid var(--c-brass); border-left-width: 4px; border-radius: var(--radius-sm); padding: 10px 13px; margin-bottom: 0.8rem; box-shadow: var(--shadow-3); font-size: 0.92rem; color: var(--c-ink); }
 .turn-panel.is-enemy { border-left-color: var(--enemy-accent); }
@@ -582,6 +590,11 @@ button.sync-status { background: none; border: none; cursor: pointer; }
 #sync-status-side { width: 100%; }
 .modal--confirm { max-width: 400px; padding: 1.3rem; }
 
+/* Tablets: name and HP on one line, buttons below, so names keep their width. */
+@media (min-width: 701px) and (max-width: 1080px) {
+  .card-main { grid-template-columns: auto 46px minmax(0,1fr) minmax(120px,auto) auto; }
+  .card-actions { grid-column: 1 / -1; justify-content: flex-end; }
+}
 @media (max-width: 700px) {
   .bestiary-row-head { flex-wrap: wrap; row-gap: 4px; }
   .bestiary-row-nm { flex: 1 0 100%; }
@@ -620,7 +633,7 @@ button.sync-status { background: none; border: none; cursor: pointer; }
   <button class="btn btn--brass" id="btn-next"    onclick="nextTurn()"   style="display:none" title="Next turn (N)">Next Turn ▶</button>
   <button class="btn btn--ghost btn--sm" id="btn-undo" onclick="undo()" disabled title="Nothing to undo">↶ Undo</button>
   <button class="btn btn--ghost btn--sm" id="btn-sort"  onclick="sortByInit()" title="Re-sort by initiative (keeps the current turn)">Sort ↓</button>
-  <button class="btn btn-teal"  id="btn-start"  onclick="startCombat()">▶ Start Combat</button>
+  <button class="btn btn-teal"  id="btn-start"  onclick="tryStartCombat()">▶ Start Combat</button>
   <button class="btn btn--danger btn--sm" id="btn-end" onclick="endCombat()" style="display:none">■ End Combat</button>
   <button class="btn btn-purple btn--sm" id="btn-export" onclick="openExport()" style="display:none">Export Log</button>
   <a class="btn btn--ghost btn--sm" href="home.html" style="text-decoration:none">⌂ Home</a>
@@ -634,6 +647,7 @@ button.sync-status { background: none; border: none; cursor: pointer; }
       <span class="lobby-banner-icon">🔒</span>
       <span>You are in <strong>Lobby</strong> mode — players see "Combat incoming…" until you press Start Combat. Add enemies and set initiative freely.</span>
     </div>
+    <div class="ask-bar" id="ask-bar"></div>
     <div class="bulk-bar hidden" id="bulk-bar">
       <span id="bulk-count"></span>
       <input type="number" class="quick-amt" id="bulk-amt" min="0" placeholder="amt" aria-label="Amount for selected combatants"
@@ -687,6 +701,13 @@ button.sync-status { background: none; border: none; cursor: pointer; }
         <button class="btn btn-green btn--sm" onclick="resetAllPCHp()">Restore all HP</button>
         <button class="btn btn--ghost btn--sm" onclick="clearAllPCConditions()">Clear all conditions</button>
       </div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="sidebar-title">PLAYERS' PHONES</div>
+      <label class="allow-row"><input type="checkbox" id="allow-turn" onchange="setAllow('turn',this.checked)"> Players can end their own turn</label>
+      <label class="allow-row"><input type="checkbox" id="allow-hp" onchange="setAllow('hp',this.checked)"> Players can change their own HP and roll death saves</label>
+      <a class="btn btn--ghost btn--sm" href="initiative-player.html?view=tv" target="_blank" rel="noopener" style="display:block;text-align:center;margin-top:7px" title="A big turn order for a shared screen. Shows only what players may see.">Open TV view ↗</a>
     </div>
 
     <div class="sidebar-section">
@@ -907,7 +928,7 @@ button.sync-status { background: none; border: none; cursor: pointer; }
 <script src="auth.js?v=3"></script>
 <script src="spire-api.js?v=3"></script>
 <script src="spire-ui.js?v=2"></script>
-<script src="initiative-core.js?v=2"></script>
+<script src="initiative-core.js?v=3"></script>
 <script src="crucible-parser.js?v=2"></script>
 <script src="initiative-turns.js?v=1"></script>
 <script src="bestiary-merge.js?v=2"></script>
@@ -1004,7 +1025,7 @@ function sessionSnapshot() {
   return {
     v: 1, savedAt: Date.now(), unsynced,
     mode, round: state.round, activeIndex: state.activeIndex, combatants: state.combatants,
-    stagedWaves, stagedPicksByKey, events,
+    stagedWaves, stagedPicksByKey, events, fightId, asking, inboxSeen, doneTurn,
     // While a recovered draft is being exported, combatLog is temporarily
     // that draft's; the live one is parked in savedCombatLog.
     combatLog: serializeCombatLog(savedCombatLog !== null ? savedCombatLog : combatLog),
@@ -1031,6 +1052,10 @@ function applySession(s) {
   stagedPicksByKey = s.stagedPicksByKey || {};
   events = Array.isArray(s.events) ? s.events.filter(e => e && e.t) : [];
   resetPanel();
+  fightId = s.fightId || (mode === 'combat' ? mintFightId() : null);
+  asking = mode === 'lobby' && !!s.asking;
+  inboxSeen = s.inboxSeen || {};
+  doneTurn = s.doneTurn || null;   // ignored unless it names the current turn
   combatLog = deserializeCombatLog(s.combatLog);
   currentDraftId = s.currentDraftId || null;
   window.encounterId = s.encounterId || null;
@@ -1379,7 +1404,10 @@ function startCombat() {
   mode = 'combat';
   state.round = 1;
   state.combatants.sort(Core.compareInit);
-  state.combatants.forEach(c => { c.reactionUsed = false; delete c.res; });
+  state.combatants.forEach(c => { c.reactionUsed = false; delete c.res; delete c.initIn; delete c.ready; });
+  asking = false;
+  doneTurn = null;
+  if (!fightId) fightId = mintFightId();
   state.activeIndex = Math.max(0, state.combatants.findIndex(c => !Core.isOut(c)));
   initCombatLog();
   events = [];
@@ -1495,8 +1523,11 @@ function confirmCarryover() {
     if (!keepHp)   restoreFully(c);
     if (!keepCond) { c.conditions = []; c.condTimers = {}; }
     c.reactionUsed = false;
-    delete c.res;
+    delete c.res; delete c.initIn; delete c.ready;
   });
+  fightId = null;
+  asking = false;
+  doneTurn = null;
 
   // Clear enemies, reset round, go to lobby
   state.combatants = pcs;
@@ -1637,7 +1668,7 @@ function duplicateCombatant(id) {
   pushUndo('duplicate ' + c.name);
   const copy = Core.normalize({ ...c, id: uid(), hp: c.maxHp, tempHp: 0, dead: false,
     conditions: [], condTimers: {}, deathSaves: null, reactionUsed: false, playerNotes: [], notes: '',
-    characterId: undefined, res: undefined,
+    characterId: undefined, res: undefined, initIn: undefined, ready: undefined,
     name: Core.nextNames(c.name.replace(/ \d+$/, ''), 1, names())[0] });
   Core.keepingActive(state, () => state.combatants.splice(state.combatants.indexOf(c) + 1, 0, copy));
   commit();
@@ -2389,12 +2420,17 @@ let notices = [];   // [{ combatantId, dc, undoDepth }]
 function renderNotices() {
   const root = document.getElementById('notices');
   notices = notices.filter(n => byId(n.combatantId)?.conditions.includes('Concentration'));
-  root.innerHTML = notices.map((n, i) => `
+  const done = doneTurn && doneTurn === turnKey() && state.combatants[state.activeIndex];
+  setHTML(root, (done ? `
+    <div class="notice is-done">
+      <span><b>${escapeHtml(done.name)}</b> is done with their turn${betweenTurns(done).length ? `. ${escapeHtml(listNames(betweenTurns(done).map(b => b.c.name)))} can act first` : ''}</span>
+      <button class="btn btn--brass btn-sm" onclick="nextTurn()">Next turn</button>
+    </div>` : '') + notices.map((n, i) => `
     <div class="notice">
       <span><b>${escapeHtml(byId(n.combatantId).name)}</b>: concentration save, DC ${n.dc}</span>
       <button class="btn btn-ghost btn-sm" onclick="resolveNotice(${i},true)">Held</button>
       <button class="btn btn-red btn-sm" onclick="resolveNotice(${i},false)">Lost</button>
-    </div>`).join('');
+    </div>`).join(''));
 }
 function resolveNotice(i, held) {
   const [n] = notices.splice(i, 1);
@@ -2454,7 +2490,9 @@ function setField(id, field, raw) {
   if (field === 'name') val = raw.trim();
   else if (field !== 'notes') val = parseInt(raw, 10);
   const invalid = field === 'name' ? !val : field !== 'notes' && !Number.isFinite(val);
-  if (invalid || c[field] === val) { render(); return; }
+  // Typing 0 for someone who rolled 0 still answers the call for initiative.
+  const answers = field === 'init' && asking && !c.initIn;
+  if (invalid || (c[field] === val && !answers)) { render(); return; }
   pushUndo(`${c.name}'s ${FIELD_LABELS[field]}`);
   if (field === 'hp') {
     c.hp = Math.max(0, Math.min(c.maxHp, val));
@@ -2465,6 +2503,7 @@ function setField(id, field, raw) {
     c.hp = Math.min(c.hp, c.maxHp);
   } else if (field === 'tempHp') c.tempHp = Math.max(0, val);
   else c[field] = val;
+  if (field === 'init' && asking) c.initIn = true;
   commit();
 }
 
@@ -2526,9 +2565,11 @@ function nextTurn() {
   if (state.combatants.length === 0 || mode !== 'combat') return;
   pushUndo('next turn');
   resetPanel();
+  doneTurn = null;
   T.endTurn(state.combatants[state.activeIndex]);
   const r = Core.step(state, 1);
   const c = state.combatants[state.activeIndex];
+  delete c.ready;
   const recharges = T.startTurn(c).map(x => {
     const name = x.key.replace(/^\w+:/, '').replace(/\s*\(.*\)/, '');
     return x.back ? `${name} recharged (rolled ${x.roll})` : `${name} did not recharge (rolled ${x.roll})`;
@@ -2546,6 +2587,7 @@ function prevTurn() {
   if (state.combatants.length === 0 || mode !== 'combat') return;
   pushUndo('previous turn');
   resetPanel();
+  doneTurn = null;
   if (!Core.step(state, -1).moved) { undoStack.pop(); updateUndoButton(); return; }
   checkWaveReminders();
   commit();
@@ -2577,7 +2619,7 @@ function sortByInit() { pushUndo('sort'); resort(); commit(); }
 function rollInitFor(list, label) {
   if (!list.length) return;
   pushUndo(label);
-  list.forEach(c => { c.init = d20() + (c.initMod || 0); });
+  list.forEach(c => { c.init = d20() + (c.initMod || 0); if (asking) c.initIn = true; });
   resort();
   commit();
 }
@@ -2662,6 +2704,7 @@ function render() {
   renderBulkBar();
   renderEvents();
   renderPanel();
+  renderPlayersUI();
 }
 
 // Write innerHTML only when the markup really changed.
@@ -2777,7 +2820,9 @@ function updateCard(card, c, idx) {
 
   const dying = c.type === 'pc' && c.hp === 0;
   setHTML(q('.cond-chips'),
-    (dying ? `<span class="cond-chip is-saves">Death saves ✓${c.deathSaves.ok} ✗${c.deathSaves.fail}</span>` : '')
+    (c.ready && inCombat ? '<span class="cond-chip is-ready">Ready</span>' : '')
+    + (asking && c.type === 'pc' ? `<span class="cond-chip${c.initIn ? ' is-ready' : ''}">${c.initIn ? 'Initiative in' : 'Waiting for initiative'}</span>` : '')
+    + (dying ? `<span class="cond-chip is-saves">Death saves ✓${c.deathSaves.ok} ✗${c.deathSaves.fail}</span>` : '')
     + c.conditions.map(cond => `<span class="cond-chip">${escapeHtml(cond)}${c.condTimers[cond] ? ' · ' + c.condTimers[cond] : ''}</span>`).join(''));
 
   const run = q('.run-btn');
@@ -3381,6 +3426,19 @@ function textHTML() {
     <button type="button" class="btn btn-ghost btn-sm" data-p="custom">Group save…</button></div>`;
 }
 
+// Monsters with legendary or villain actions left, other than `c`.
+function betweenTurns(c) {
+  const active = state.combatants[state.activeIndex];
+  return state.combatants.filter(x => x !== c && x !== active && !Core.isOut(x)).map(x => {
+    const k = kitOf(x);
+    if (!k) return null;
+    const left = k.legendaryMax - T.resources(x).legendary;
+    const villain = k.groups.find(g => g.key === 'villain');
+    const vLeft = villain ? villain.items.filter(i => T.usesLeft(x, i) > 0).length : 0;
+    const what = [left > 0 ? `${left} legendary` : '', vLeft ? `${vLeft} villain` : ''].filter(Boolean).join(', ');
+    return what ? { c: x, what } : null;
+  }).filter(Boolean);
+}
 function panelHTML(c) {
   const active = state.combatants[state.activeIndex] === c;
   const kit = kitOf(c), res = T.resources(c);
@@ -3396,15 +3454,7 @@ function panelHTML(c) {
     <button type="button" class="btn btn-ghost btn-sm" data-p="fold" aria-expanded="${!panelFolded}">${panelFolded ? '▸ Show' : '▾ Hide'}</button></div>`;
 
   // Anyone who may act between turns, so legendary actions aren't forgotten.
-  const between = state.combatants.filter(x => x !== c && !Core.isOut(x) && x !== state.combatants[state.activeIndex]).map(x => {
-    const k = kitOf(x);
-    if (!k) return '';
-    const left = k.legendaryMax - T.resources(x).legendary;
-    const villain = k.groups.find(g => g.key === 'villain');
-    const vLeft = villain ? villain.items.filter(i => T.usesLeft(x, i) > 0).length : 0;
-    const bits = [left > 0 ? `${left} legendary` : '', vLeft ? `${vLeft} villain` : ''].filter(Boolean).join(', ');
-    return bits ? chip('switch', x.id, x.name, false, bits) : '';
-  }).join('');
+  const between = betweenTurns(c).map(b => chip('switch', b.c.id, b.c.name, false, b.what)).join('');
   if (between) html += `<div class="tp-row"><span class="tp-dim">Can act after this turn</span>${between}</div>`;
   if (panelFolded) return html;
 
@@ -3579,6 +3629,11 @@ function forceSync() { lastPushedBody = null; clearTimeout(syncTimer); flushStat
 
 function playerStateBody() {
   const payload = Core.playerView(state, mode);
+  // What players may do from their phones, and the last action of each that
+  // has been dealt with (their page shows "waiting" until it is).
+  payload.fight = fightId;
+  payload.allow = { init: asking, hp: allow.hp, turn: allow.turn };
+  payload.acks = inboxSeen;
   // Encounter association, for the DM only (the worker strips it).
   if (window.encounterId) {
     payload.encounterId       = window.encounterId;
@@ -3628,21 +3683,128 @@ window.addEventListener('pagehide', () => {
 });
 
 // ═══════════════════════════════════════════════════════
-//  PLAYER NOTES POLL (read-only)
+//  PLAYERS' PHONES
 // ═══════════════════════════════════════════════════════
-// The DM tracker is the source of truth for HP / conditions / init —
-// it pushes state, it doesn't read state back. But playerNotes are
-// authored by players via the worker, so the DM needs to *read* them
-// to display them on combatant cards. We poll the worker with DM auth
-// and merge only the playerNotes field into local state.combatants,
-// leaving every other field (HP, conditions, etc.) untouched so we
-// don't clobber the DM's local edits.
-const NOTES_POLL_MS = 3000;
+// This page is the source of truth for the fight. Players never write to it:
+// their notes and their actions (initiative, HP, death saves, end of turn)
+// wait on the worker, and this poll fetches both. Notes are merged into the
+// one field players own. Actions are applied here, one undo step each, and
+// acknowledged by broadcasting inboxSeen.
+//
+// fightId ties actions to one fight, so nothing sent during the last one can
+// land in this one. inboxSeen is deliberately not part of undo: undoing a
+// player's damage must not make it arrive a second time.
+const PLAYER_POLL_MS = 2500;
+let fightId = null;
+let asking = false;        // lobby: players have been asked for initiative
+let inboxSeen = {};        // characterId → `at` of the last action handled
+let doneTurn = null;       // turnKey() of a player who has said they are done
+let allow = { hp: false, turn: true };
+try { allow = { ...allow, ...JSON.parse(localStorage.getItem('init_allow') || '{}') }; } catch {}
 
-async function pollPlayerNotes() {
-  // Players can only write notes during combat, and nobody reads them on a
-  // hidden tab.
-  if (mode === 'combat' && !document.hidden) {
+function mintFightId() { return 'f_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+function turnKey() { const c = state.combatants[state.activeIndex]; return c ? state.round + ':' + c.id : ''; }
+function setAllow(key, on) {
+  allow[key] = on;
+  try { localStorage.setItem('init_allow', JSON.stringify(allow)); } catch {}
+  pushState();
+}
+
+function askInitiative() {
+  if (!state.combatants.some(c => c.type === 'pc')) { UI.toast('Add the party first.', 'error'); return; }
+  asking = true;
+  fightId = mintFightId();
+  state.combatants.forEach(c => { delete c.initIn; });
+  commit();
+}
+function stopAsking() { asking = false; commit(); }
+function waitingOn() { return state.combatants.filter(c => c.type === 'pc' && !c.initIn); }
+async function tryStartCombat() {
+  const late = asking ? waitingOn().map(c => c.name) : [];
+  if (late.length && !(await UI.confirmDialog(`Still waiting for initiative from ${listNames(late)}. Start anyway?`,
+    { confirmLabel: 'Start combat', danger: false }))) return;
+  startCombat();
+}
+function renderPlayersUI() {
+  document.getElementById('allow-turn').checked = allow.turn;
+  document.getElementById('allow-hp').checked = allow.hp;
+  const bar = document.getElementById('ask-bar');
+  bar.style.display = mode === 'lobby' ? '' : 'none';
+  const late = waitingOn();
+  setHTML(bar, !asking
+    ? '<button type="button" class="btn btn-teal btn-sm" onclick="askInitiative()">Ask players for initiative</button><span>They type their total on their phones.</span>'
+    : `<span class="ask-status">${late.length ? `Waiting for ${escapeHtml(listNames(late.map(c => c.name)))}` : 'Everyone is in. Ready to start.'}</span>
+       <button type="button" class="btn btn-ghost btn-sm" onclick="stopAsking()">Stop asking</button>`);
+}
+
+// Returns a line for the toast, or '' if the action no longer applies.
+function applyPlayerAction(a) {
+  const c = byId(a.combatantId);
+  if (!c || c.type !== 'pc') return '';
+  const undoable = what => pushUndo(`${c.name}'s ${what} (from their phone)`);
+  const inFight = mode === 'combat';
+  switch (a.kind) {
+    case 'init':
+      if (!asking) return '';
+      undoable('initiative');
+      c.init = a.value; c.initIn = true;
+      return `${c.name} rolled ${a.value} for initiative`;
+    case 'dmg':
+      if (!inFight || !allow.hp) return '';
+      undoable('damage');
+      logEvent(`${c.name} takes ${a.value} (entered by the player)`);
+      hurt(c, a.value);
+      return `${c.name} took ${a.value} damage`;
+    case 'heal':
+      if (!inFight || !allow.hp || c.deathSaves.fail >= 3) return '';
+      undoable('healing');
+      logEvent(`${c.name} heals ${Core.applyHeal(c, a.value)} (entered by the player)`);
+      return `${c.name} healed ${a.value}`;
+    case 'temp':
+      if (!inFight || !allow.hp) return '';
+      undoable('temp HP');
+      c.tempHp = a.value;
+      logEvent(`${c.name} has ${a.value} temp HP (entered by the player)`);
+      return `${c.name} set ${a.value} temp HP`;
+    case 'save': {
+      if (!inFight || !allow.hp || c.hp > 0 || c.deathSaves.ok >= 3 || c.deathSaves.fail >= 3) return '';
+      undoable('death save');
+      const line = `${c.name} rolls ${a.value} on a death save: ` + { up: 'back up with 1 HP!', stable: 'stable', dead: 'dead',
+        ok: 'success', fail: a.value === 1 ? 'two failures' : 'failure' }[Core.deathSave(c, a.value)];
+      logEvent(line);
+      return line;
+    }
+    case 'ready':
+      if (!inFight || !allow.turn) return '';
+      if (a.value) c.ready = true; else delete c.ready;
+      return ' ';   // shown on the card; not worth a toast or an undo step
+    case 'end':
+      if (!inFight || !allow.turn || a.turn !== turnKey()) return '';
+      // Don't pull the turn away from a half-made roll, or from a monster
+      // that may act at the end of it: say so and let the DM move on.
+      if (act || betweenTurns(c).length) { doneTurn = a.turn; return `${c.name} is done with their turn`; }
+      nextTurn();
+      return `${c.name} ended their turn`;
+  }
+  return '';
+}
+function takePlayerActions(inbox) {
+  const todo = inbox.flatMap(p => (p.actions || []).filter(a => a.at > (inboxSeen[p.characterId] || 0) && a.fight === fightId)
+    .map(a => ({ ...a, who: p.characterId }))).sort((x, y) => x.at - y.at);
+  if (!todo.length) return;
+  const said = todo.map(a => {
+    inboxSeen = { ...inboxSeen, [a.who]: a.at };
+    return applyPlayerAction(a).trim();
+  }).filter(Boolean);
+  commit();   // also when nothing applied: the player's page is waiting for the answer
+  if (said.length) UI.toast(said.join(' · '));
+}
+
+async function pollPlayers() {
+  const dialogOpen = ['carryover-modal', 'export-modal'].some(id => !document.getElementById(id).classList.contains('hidden'));
+  // Nobody can write anything in an ordinary lobby, and nobody reads a
+  // hidden tab — but a fight goes on while the DM looks at another tab.
+  if ((mode === 'combat' || asking) && !dialogOpen && (!document.hidden || Date.now() - lastSeenAt < 20 * 60000)) {
     try {
       const kv = await API.dmGet('initiative_state');
       const notesById = new Map();
@@ -3656,11 +3818,14 @@ async function pollPlayerNotes() {
         if (incoming && sig(incoming) !== sig(c.playerNotes)) { c.playerNotes = incoming; changed = true; }
       });
       if (changed) { saveSession(); render(); }
+      if (Array.isArray(kv.playerActions) && kv.fight === fightId) takePlayerActions(kv.playerActions);
     } catch { /* silent — next tick retries */ }
   }
-  setTimeout(pollPlayerNotes, NOTES_POLL_MS);
+  setTimeout(pollPlayers, PLAYER_POLL_MS);
 }
-setTimeout(pollPlayerNotes, 500);
+let lastSeenAt = Date.now();
+document.addEventListener('visibilitychange', () => { lastSeenAt = Date.now(); });
+setTimeout(pollPlayers, 500);
 
 // ═══════════════════════════════════════════════════════
 //  EXPORT
@@ -4151,6 +4316,7 @@ function stageEncounter(enc) {
   state.combatants = state.combatants.filter(c => c.type === 'pc');
   state.round = 1;
   state.activeIndex = 0;
+  if (mode === 'combat') { fightId = null; asking = false; doneTurn = null; }
   mode = 'lobby';
 
   // Remember picks by key for later waves, with the monster's name so a
