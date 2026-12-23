@@ -975,10 +975,10 @@ body { display: flex; flex-direction: column; }
   </div>
 </div>
 
-<script src="auth.js?v=2"></script>
-<script src="spire-api.js?v=2"></script>
-<script src="spire-ui.js?v=1"></script>
-<script src="npc-editor.js?v=2"></script>
+<script src="auth.js?v=3"></script>
+<script src="spire-api.js?v=3"></script>
+<script src="spire-ui.js?v=2"></script>
+<script src="npc-editor.js?v=3"></script>
 <script src="encounter-schema.js?v=2"></script>
 <script>
 // ═══════════════════════════════════════════════════════════════
@@ -1098,26 +1098,60 @@ async function loadAll() {
   if (Array.isArray(ch)) { characters = ch; localStorage.setItem('dm_characters', JSON.stringify(ch)); }
   if (Array.isArray(np)) { npcs = np; localStorage.setItem('dm_npcs', JSON.stringify(np)); }
   if (md && md.locations) { worldData = md; localStorage.setItem('dm_map_data', JSON.stringify(md)); }
+  // An untouched open entry picks up the fresh copy; one being edited is kept.
+  const open = editingId && timeline.find(t => t.id === editingId);
+  const refresh = open && !isDirty();
+  if (refresh) loadIntoWork(open);
   renderList(); renderEditor(); renderSidebar();
+  if (refresh) markClean();
+  noteSynced();
   // Pre-warm encounter cache so the session-list tally is available on first render.
   ensureEncountersLoaded().then(() => renderList()).catch(() => {});
-  setStatus('Saved', 'ok');
+  setStatus(Array.isArray(tl) ? 'Saved' : 'Offline — local copy', Array.isArray(tl) ? 'ok' : 'fail');
 }
 
 // Deleted-entry ids since the last successful save — passed to the
 // merge-write so another tab's copy can't resurrect them.
 const _deletedTimelineIds = new Set();
 const _deletedNpcIds = new Set();
+// Edited here since the last successful save: only these override the stored
+// copy, so an old tab can't undo changes made elsewhere.
+const _changedTimelineIds = new Set();
+const _changedNpcIds = new Set();
+
+// The War Table adds combats and loot to entries on its own. Remember which
+// ones we have seen, so ones added since are kept while deletions still work.
+const _seenParts = new Map();
+const partKey = x => String(x.id || JSON.stringify(x));
+function noteSynced() {
+  _seenParts.clear();
+  timeline.forEach(e => _seenParts.set(e.id, new Set([...(e.combats || []), ...(e.loot || [])].map(partKey))));
+}
+function keepRemoteParts(remote, local) {
+  const seen = _seenParts.get(local.id);
+  if (!seen) return local;
+  const out = { ...local };
+  for (const k of ['combats', 'loot']) {
+    const mine = new Set((local[k] || []).map(partKey));
+    const added = (remote[k] || []).filter(x => !seen.has(partKey(x)) && !mine.has(partKey(x)));
+    if (added.length) out[k] = [...(local[k] || []), ...added];
+  }
+  return out;
+}
 
 async function persistTimeline() {
   setStatus('Saving…', 'ing');
   const { ok, status, merged } = await API.dmPostMerged('timeline', 'timeline_dm', timeline, {
     deletedIds: [..._deletedTimelineIds],
+    changedIds: [..._changedTimelineIds],
+    combine: keepRemoteParts,
   });
   if (status === 401) { Auth.logout(); window.location.replace('home.html?notice=' + encodeURIComponent('Your DM session expired — sign in again.')); return false; }
   if (ok) {
     timeline = normalizeTimelineEntries(merged);
     _deletedTimelineIds.clear();
+    _changedTimelineIds.clear();
+    noteSynced();
   }
   localStorage.setItem('dm_timeline', JSON.stringify(timeline));
   setStatus(ok ? 'Saved' : 'Save failed', ok ? 'ok' : 'fail');
@@ -1229,6 +1263,14 @@ function extractWikilinkTargets(s) {
   return out;
 }
 
+// Undo yamlQuote / yamlInlineItem.
+function yamlUnquote(v) {
+  const s = String(v).trim();
+  if (/^"[\s\S]*"$/.test(s) && s.length > 1) return s.slice(1, -1).replace(/\\(["\\])/g, '$1');
+  if (/^'[\s\S]*'$/.test(s) && s.length > 1) return s.slice(1, -1);
+  return s;
+}
+
 function parseFrontmatter(text) {
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   if (!m) return { meta: {}, rest: text };
@@ -1246,19 +1288,18 @@ function parseFrontmatter(text) {
       const items = []; let j = i + 1;
       while (j < lines.length && /^\s+-\s+/.test(lines[j])) {
         let v = lines[j].replace(/^\s+-\s+/, '').trim();
-        v = v.replace(/^["'](.*)["']$/, '$1');
-        items.push(v); j++;
+        items.push(yamlUnquote(v)); j++;
       }
       if (items.length) { meta[key] = items; i = j; continue; }
       meta[key] = ''; i++; continue;
     }
-    const arr = val.trim().match(/^\[(.*)\]$/);
+    // A bare [[Wikilink]] is text, not a one-item list.
+    const arr = /^\[\[[^\[]/.test(val.trim()) ? null : val.trim().match(/^\[(.*)\]$/);
     if (arr) {
-      meta[key] = arr[1].split(',').map(s => s.trim().replace(/^["'](.*)["']$/, '$1')).filter(Boolean);
+      meta[key] = (arr[1].match(/"(?:[^"\\]|\\.)*"|'[^']*'|[^,]+/g) || []).map(yamlUnquote).filter(Boolean);
       i++; continue;
     }
-    val = val.trim().replace(/^["'](.*)["']$/, '$1');
-    meta[key] = val; i++;
+    meta[key] = yamlUnquote(val); i++;
   }
   return { meta, rest: text.slice(m[0].length) };
 }
@@ -1293,15 +1334,30 @@ function findSection(sections, candidates) {
 
 // Parse a Markdown file into an entry (kind comes from frontmatter `type:`).
 function parseEntryMarkdown(text, fileName) {
-  const { meta, rest } = parseFrontmatter(text);
+  const { meta, rest: full } = parseFrontmatter(text);
+
+  // Everything under "## Log" is DM notes, including any headings in it.
+  const logAt = full.match(/^##\s+Log\s*:?\s*$/im);
+  const dmNotes = logAt ? full.slice(logAt.index + logAt[0].length).trim() : '';
+  let rest = logAt ? full.slice(0, logAt.index) : full;
+
+  // Our exports mark the end of the public summary with ^summary. What follows
+  // is DM prep, even text with no heading, and must never join the summary.
+  let marked = null;
+  const sumAt = rest.match(/^##\s+(?:Session )?Summary\s*:?\s*$/im);
+  const endAt = rest.match(/^\s*\^summary\s*$/m);
+  if (sumAt && endAt && endAt.index > sumAt.index) {
+    marked = rest.slice(sumAt.index + sumAt[0].length, endAt.index).trim();
+    rest = rest.slice(endAt.index + endAt[0].length).replace(/^\s*---[ \t]*$/m, '');
+  }
   const sections = splitSections(rest);
 
   // Determine kind from frontmatter
   const rawType = String(meta.type || '').trim().toLowerCase();
   const kind = VALID_KINDS.includes(rawType) ? rawType : 'session';
 
-  const summarySec = findSection(sections, ['Summary', 'Session Summary']);
-  let body = '';
+  const summarySec = marked === null ? findSection(sections, ['Summary', 'Session Summary']) : null;
+  let body = marked || '';
   if (summarySec) {
     body = summarySec.raw
       .replace(/^\s*\^summary\s*$/gm, '')
@@ -1309,12 +1365,8 @@ function parseEntryMarkdown(text, fileName) {
       .trim();
   }
 
-  const logSec = findSection(sections, ['Log']);
-  const dmNotes = logSec ? logSec.raw.trim() : '';
-
   const ignore = new Set();
   if (summarySec) ignore.add(summarySec);
-  if (logSec) ignore.add(logSec);
   const preamble = sections.find(s => s.name === '__preamble__');
   if (preamble) ignore.add(preamble);
 
@@ -1322,11 +1374,15 @@ function parseEntryMarkdown(text, fileName) {
   const prepParts = [];
   for (const s of sections) {
     if (s === summarySec) { inMid = true; continue; }
-    if (s === logSec) { inMid = false; break; }
+    // Lists our export generates from the entry's own loot and combats.
+    const rows = s.raw.split('\n').map(l => l.trim()).filter(l => l && l !== '---');
+    if (s.name === 'Recorded Loot') continue;
+    if (s.name === 'Combats' && rows.length && rows.every(l => /^- \*\*.+\*\* — /.test(l))) continue;
     if (ignore.has(s)) continue;
     if (!inMid) continue;
     prepParts.push(s.heading + '\n' + s.raw.replace(/^\s*---\s*$/gm, '').replace(/^\n+|\n+$/g, '') + '\n');
   }
+  if (marked !== null && preamble) prepParts.unshift(preamble.raw.replace(/^\s*---\s*$/gm, '').trim() + '\n');
   const prep = prepParts.join('\n').trim();
 
   let title = (meta.name || '').trim();
@@ -1428,15 +1484,15 @@ function emitFrontmatter(s) {
 
 function yamlQuote(v) {
   if (v == null) return '';
-  const s = String(v);
-  if (/[:{}\[\],&*#?|<>=!%@`"']/g.test(s) || /^[-\s]/.test(s) || /^\d{4}-\d{2}-\d{2}$/.test(s)) {
-    return '"' + s.replace(/"/g, '\\"') + '"';
+  const s = String(v).replace(/\s*\n\s*/g, ' ');
+  if (/[\\:{}\[\],&*#?|<>=!%@`"']/g.test(s) || /^[-\s]/.test(s) || /^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    return '"' + s.replace(/["\\]/g, '\\$&') + '"';
   }
   return s;
 }
 function yamlInlineItem(v) {
   const s = String(v);
-  if (/[,\[\]"']/g.test(s)) return '"' + s.replace(/"/g, '\\"') + '"';
+  if (/[,\[\]"'\\]/g.test(s)) return '"' + s.replace(/["\\]/g, '\\$&') + '"';
   return s;
 }
 
@@ -1667,7 +1723,7 @@ async function newEntry(forceKind) {
   work = blankWork();
   const filterKind = document.getElementById('kind-filter')?.value || '';
   work.kind = normalizeKind(forceKind || filterKind || 'session');
-  work.dateReal = new Date().toISOString().slice(0, 10);
+  work.dateReal = new Date().toLocaleDateString('en-CA');
   work.dateSort = work.dateReal;
   if (work.kind === 'session' || work.kind === 'planned') {
     work.prepSections = DEFAULT_PREP_SECTIONS.map(s => ({ ...s, uid: newPrepUid() }));
@@ -2046,7 +2102,12 @@ function collectFromForm() {
   work.dateSort = document.getElementById('f-dateSort').value || work.dateReal || '';
   work.tags = (document.getElementById('f-tags').value || '')
     .split(',').map(s => s.trim()).filter(Boolean);
-  work.loot = work.loot.filter(l => (l.item || '').trim()).map(l => ({
+}
+
+// Blank rows are only dropped from what gets saved. Dropping them from `work`
+// would shift the rows out from under the inputs while someone is typing.
+function cleanLoot() {
+  return work.loot.filter(l => (l.item || '').trim()).map(l => ({
     id: l.id || lootUid(),
     item: (l.item || '').trim(),
     qty: (l.qty || '1').toString().trim() || '1',
@@ -2064,7 +2125,7 @@ async function saveSession() {
     body: work.body.trim(),
     prep: work.prep,
     dmNotes: work.dmNotes,
-    dateReal: work.dateReal || new Date().toISOString().slice(0, 10),
+    dateReal: work.dateReal || new Date().toLocaleDateString('en-CA'),
     dateInGame: work.dateInGame,
     dateSort: work.dateSort || work.dateReal || '',
     locationIds: work.locationIds.slice(),
@@ -2072,11 +2133,12 @@ async function saveSession() {
     npcIds: work.npcIds.slice(),
     visibleTo: work.visibleTo.slice(),
     tags: work.tags.slice(),
-    loot: work.loot.slice(),
+    loot: cleanLoot(),
     combats: work.combats.slice(),
     frontmatterExtras: work.frontmatterExtras || {},
   };
 
+  const sent = serializeWork();
   if (editingId === '__new__') {
     const id = uid();
     timeline.push({ id, ...payload });
@@ -2086,10 +2148,28 @@ async function saveSession() {
     if (idx < 0) { alert('Entry not found.'); return; }
     timeline[idx] = { ...timeline[idx], ...payload };
   }
+  const savedId = editingId;
+  _changedTimelineIds.add(savedId);
   const ok = await persistTimeline();
-  renderList(); renderEditor(); renderSidebar();
+  if (ok && editingId === savedId) {
+    // Bring in anything the War Table added, without repainting the text
+    // fields: more may have been typed while this was saving.
+    const saved = timeline.find(t => t.id === savedId) || {};
+    const extra = k => (saved[k] || []).filter(x => !payload[k].some(y => partKey(y) === partKey(x)));
+    const newLoot = extra('loot'), newCombats = extra('combats');
+    savedSnapshot = sent;
+    if (newLoot.length || newCombats.length) {
+      const wasDirty = isDirty();
+      collectFromForm();
+      work.loot.push(...newLoot); work.combats.push(...newCombats);
+      renderEditor();
+      if (!wasDirty) savedSnapshot = serializeWork();
+    }
+    updateDirtyUI();
+  }
+  renderList(); renderSidebar();
+  if (typeof renderSessionEncounters === 'function' && ok) renderSessionEncounters(timeline.find(t => t.id === editingId));
   if (ok) {
-    markClean();
     UI.toast('Entry saved.', 'success');
   } else {
     UI.toast('Save failed — your changes are still here. Try again.', 'error');
@@ -2102,9 +2182,16 @@ async function deleteSession() {
   if (!s) return;
   if (!(await UI.confirmDialog(`Delete "${s.title || 'this entry'}"? This cannot be undone.`))) return;
   _deletedTimelineIds.add(editingId);
+  const before = timeline;
   timeline = timeline.filter(t => t.id !== editingId);
+  if (!(await persistTimeline())) {
+    _deletedTimelineIds.delete(editingId);
+    timeline = before; localStorage.setItem('dm_timeline', JSON.stringify(timeline));
+    UI.toast('Could not delete the entry — try again.', 'error');
+    renderList();
+    return;
+  }
   editingId = null;
-  await persistTimeline();
   renderList(); renderEditor(); renderSidebar();
   markClean();
 }
@@ -2169,6 +2256,16 @@ function wireDrop() {
   });
 }
 
+// Save an import, then show it if its entry is the one open.
+async function finishImport() {
+  const refresh = editingId && editingId !== '__new__' && !isDirty();
+  await persistTimeline();
+  const open = refresh && timeline.find(t => t.id === editingId);
+  if (open) loadIntoWork(open);
+  renderList(); renderSidebar();
+  if (open) { renderEditor(); markClean(); }
+}
+
 async function handleFiles(fileList) {
   const files = Array.from(fileList).filter(f => f.name.toLowerCase().endsWith('.md') || f.type === 'text/markdown' || f.type === '');
   if (!files.length) {
@@ -2184,8 +2281,7 @@ async function handleFiles(fileList) {
       showImportResult({ kind: 'err', name: f.name, detail: 'Failed to parse: ' + (err.message || err) });
     }
   }
-  await persistTimeline();
-  renderList(); renderEditor(); renderSidebar();
+  await finishImport();
 }
 
 function importPasted() {
@@ -2194,7 +2290,7 @@ function importPasted() {
   try {
     const parsed = parseEntryMarkdown(text, 'pasted-' + Date.now() + '.md');
     applyImport(parsed, 'pasted markdown');
-    persistTimeline().then(() => { renderList(); renderEditor(); renderSidebar(); });
+    finishImport();
   } catch (err) {
     showImportResult({ kind: 'err', name: 'Pasted markdown', detail: 'Failed to parse: ' + (err.message || err) });
   }
@@ -2213,7 +2309,7 @@ function applyImport(parsed, fileLabel) {
     dmNotes: parsed.dmNotes,
     dateReal: parsed.dateReal,
     dateInGame: parsed.dateInGame,
-    dateSort: parsed.dateSort,
+    dateSort: existing && existing.dateSort && existing.dateReal === parsed.dateReal ? existing.dateSort : parsed.dateSort,
     tags: parsed.tags,
     locationIds: parsed.locationIds,
     characterIds: parsed.characterIds.slice(),
@@ -2226,7 +2322,8 @@ function applyImport(parsed, fileLabel) {
 
   let mode = 'new';
   if (existing) { Object.assign(existing, entry); mode = 'updated'; }
-  else timeline.push({ id: parsed.id || uid(), ...entry });
+  else { existing = { id: parsed.id || uid(), ...entry }; timeline.push(existing); }
+  _changedTimelineIds.add(existing.id);
 
   recentImports.push({ kind: mode === 'new' ? 'new' : 'upd', title: parsed.title, file: fileLabel });
 
@@ -2297,10 +2394,13 @@ async function exportAll() {
 // ═══════════════════════════════════════════════════════════════
 async function saveNPCsKV(meta) {
   if (meta && meta.deletedId) _deletedNpcIds.add(meta.deletedId);
+  (meta && (meta.changedIds || (meta.changedId ? [meta.changedId] : [])) || []).forEach(id => _changedNpcIds.add(id));
   setStatus('Saving NPCs…', 'ing');
   const { ok, status, merged } = await API.dmPostMerged('npcs', 'npcs', npcs, {
     deletedIds: [..._deletedNpcIds],
+    changedIds: [..._changedNpcIds],
   });
+  if (!ok && meta && meta.deletedId) _deletedNpcIds.delete(meta.deletedId);
   if (status === 401) { Auth.logout(); window.location.replace('home.html?notice=' + encodeURIComponent('Your DM session expired — sign in again.')); return false; }
   if (ok) {
     // Adopt the merge IN PLACE — the NPC editor and pickers hold a
@@ -2308,6 +2408,7 @@ async function saveNPCsKV(meta) {
     npcs.length = 0;
     npcs.push(...merged);
     _deletedNpcIds.clear();
+    _changedNpcIds.clear();
   }
   localStorage.setItem('dm_npcs', JSON.stringify(npcs));
   setStatus(ok ? 'Saved' : 'Save failed', ok ? 'ok' : 'fail');
@@ -2432,7 +2533,7 @@ async function createScannedNpcs() {
     usedIds.push(npc.id);
     npcs.push(npc); created.push(npc.id);
   }
-  const ok = await saveNPCsKV();
+  const ok = await saveNPCsKV({ changedIds: created });
   if (!ok) {
     for (const id of created) { const idx = npcs.findIndex(n => n.id === id); if (idx >= 0) npcs.splice(idx, 1); }
     alert('Failed to save NPCs — check your DM session and try again.');

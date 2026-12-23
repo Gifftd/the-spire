@@ -7,7 +7,68 @@ Dates are YYYY-MM-DD.
 
 ---
 
-## [Unreleased] — 2026-07-15
+## [Unreleased] — 2026-12-23
+
+### Full audit: War Table overhaul + data-safety fixes in every tool
+
+**Deploy order matters.** Set the Cloudflare secret `DISCORD_WEBHOOK_URL`,
+deploy `cloudflare-worker.js`, then publish the pages. Until the worker and
+the Ledger page are both current, the Ledger's "Send to DM" fails.
+
+**War Table (`initiative-dm.html`, new `initiative-core.js`)**
+- A refresh or crash mid-fight resumes exactly where it was. A fight left
+  running in another browser can be picked up with Resume.
+- Undo (Ctrl/Cmd+Z), Previous turn, defeated enemies are skipped, and the
+  turn stays put when you sort, drag, add or remove.
+- Temp HP, death saves, reactions, concentration DC prompts, timed
+  conditions, group damage, inline initiative, duplicate, "Add the party".
+  Shortcuts: N / P / A.
+- Saves retry when the connection drops, and never send older state on load.
+- Export changes only its own chronicle entry and only its own encounter;
+  a failed export can be retried without duplicates.
+- Rules live in `initiative-core.js` (pure, 35 checks in
+  `tests/initiative-core.test.html`).
+
+**The Round (`initiative-player.html`)**
+- "Your turn" / "You are next" banner, tab title and vibration; temp HP and
+  death saves; defeated enemies are marked. Dying characters are no longer
+  dimmed as if dead. Hidden monsters never show, even on their turn.
+
+**Worker**
+- The Discord webhook URL is no longer in the source (secret instead). Perk
+  submissions need a login, and anything else posted there is refused.
+- Players no longer receive session `prep`, `visibleTo` lists, hidden pins,
+  or `dmNotes` on ingredients and brews.
+
+**Lost-data fixes**
+- `API.dmPostMerged` refuses to write when it can't read the current copy,
+  and takes `changedIds` so only records edited in that tab are written.
+  Used by NPCs, timeline, rules, sheets, and now characters and whispers.
+- Atlas: won't save over a map that failed to load; switching inspector tabs
+  keeps edits; saving no longer rewrites `loc_123` ids; deleting a character
+  no longer makes their secret pins public; failed saves and publishes say so.
+- Chronicle: text typed during a save survives; combats the War Table adds
+  are kept; markdown export/import round-trips (prep can't land in the
+  public summary, no duplicated loot, quotes and DM notes intact).
+- Anvil: delete works; saves don't undo War Table results; removing a
+  monster used by a wave no longer blocks every save; Run waits for the save.
+- Crucible: editing homebrew no longer lets "Revert to base" delete it;
+  speed and reach edits are saved; imported PCs no longer get last fight's
+  roll as their initiative bonus.
+- Menagerie and Apothecary work from a fresh copy on every save or grant.
+- Codex and Hearth: drafts survive slow or failed saves.
+
+**Smaller**
+- Pressing Enter on a confirmation no longer confirms while Cancel is focused.
+- Map zoom/pan handlers no longer stack up; edits keep the current view.
+- Names and lore are escaped everywhere on the player map. The Chronicle no
+  longer shows ids of NPCs or places a player hasn't discovered.
+- "Today" uses the local date, not UTC. Phone layouts for the War Table, the
+  Codex and the Apothecary.
+
+---
+
+## 2026-07-15
 
 ### Crucible v4.1: starting placements + scenario setups (ambush / surrounded / …)
 

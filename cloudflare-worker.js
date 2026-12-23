@@ -11,6 +11,7 @@
 //
 //  Required worker variables:
 //    KV binding:  DND_STORE
+//    Secret:      DISCORD_WEBHOOK_URL  (perk submissions from the Ledger)
 //    Secret:      DM_TOKEN   (master key — bootstraps DM account,
 //                             still accepted on write endpoints if you
 //                             prefer to skip the username/password flow)
@@ -18,8 +19,6 @@
 //  Setup the DM account once on the homepage. First-time signup requires
 //  DM_TOKEN; after that you log in with the username + password you chose.
 // ═══════════════════════════════════════════════════════════════
-
-const DISCORD_WEBHOOK_URL = 'https://discord.com/api/webhooks/1504520226270609550/-RUnyG2HYV2N0gTDMPjzZgnd3y18vivVhSwyzwnV3wU6Aqv0ZFOMcfkoHh6vgP2UbEgw';
 
 const CORS = {
   'Access-Control-Allow-Origin':  '*',
@@ -282,7 +281,8 @@ function timelineForCharacter(entries, characterId) {
       return e.visibleTo.includes(characterId);
     })
     .map(e => {
-      const { dmNotes, ...rest } = e;
+      // prep = the DM's session plan; frontmatterExtras = raw vault fields.
+      const { dmNotes, prep, frontmatterExtras, visibleTo, ...rest } = e;
       // Combats carry a DM-only `dmDetail` (full HP tables + combat notes).
       // Strip it; keep the player-safe summary fields and the loot table.
       if (Array.isArray(rest.combats)) {
@@ -323,6 +323,7 @@ function filterForCharacter(mapData, characterId) {
   if (!mapData || typeof mapData !== 'object') return mapData;
   const out = { ...mapData };
   const visibleTo = entry => {
+    if (entry && entry.visible === false) return false;   // DM's "hidden" switch
     if (!entry || !Array.isArray(entry.visibleTo) || entry.visibleTo.length === 0) return true;
     return entry.visibleTo.includes(characterId);
   };
@@ -360,6 +361,12 @@ function filterForCharacter(mapData, characterId) {
 //   -6..-9       → 'sludge'   (nothing brewed; ingredients still consumed)
 //   -10 or worse → 'negative' (a random negative potion)
 // Potions never leave the worker except as the resolved result (snoop-safe).
+// Drop the Apothecary's "DM notes (private)" before a record reaches a player.
+function noDmNotes(o) {
+  if (!o) return o;
+  const { dmNotes, ...rest } = o;
+  return rest;
+}
 function brewBand(number) {
   return number <= 30 ? 'common' : number <= 50 ? 'uncommon' : 'rare';
 }
@@ -439,7 +446,7 @@ function brewResolve(ingredients, potions, negatives, ids, rollTotal, chosenCate
   if ((outcome === 'success' || outcome === 'wrong') && !potion) { outcome = 'sludge'; }
   if (outcome === 'choose' && (!options || options.length === 0)) { outcome = 'sludge'; options = null; chooseReason = null; }
 
-  return { slot, outcome, potion, options, chooseReason };
+  return { slot, outcome, potion: noDmNotes(potion), options: options && options.map(noDmNotes), chooseReason };
 }
 
 // ── Per-character recipe book ──────────────────────────────────
@@ -615,7 +622,10 @@ export default {
       if (type === 'initiative_state') {
         const value = await kvGet(env, type, {});
         // Try DM first
-        const dmAuth = await verifyDMAuth(request, env);
+        // Skipped when no DM headers were sent: players poll this every few
+        // seconds and each check costs KV reads.
+        const claimsDM = request.headers.get('X-DM-User') || request.headers.get('X-DM-Token');
+        const dmAuth = claimsDM ? await verifyDMAuth(request, env) : { ok: false };
         if (dmAuth.ok) {
           return json(INITIATIVE_NOTES.filterInitiativeState(value, { role: 'dm' }));
         }
@@ -770,7 +780,7 @@ export default {
         const recAll = await kvGet(env, 'potion_recipes', {}) || {};
         return json({
           character: { id: me.id, name: me.name, player: me.player || '' },
-          ingredients,
+          ingredients: ingredients.map(noDmNotes),
           inventory: Array.isArray(invAll[characterId]) ? invAll[characterId] : [],
           recipes: Array.isArray(recAll[characterId]) ? recAll[characterId] : []
         });
@@ -813,7 +823,7 @@ export default {
           npcs: npcsForCharacter(allNpcs, characterId),
           timeline: timelineForCharacter(allTimeline, characterId),
           brew: {
-            ingredients,
+            ingredients: ingredients.map(noDmNotes),
             inventory: Array.isArray((invAll || {})[characterId]) ? invAll[characterId] : [],
             recipes: Array.isArray((recAll || {})[characterId]) ? recAll[characterId] : [],
           },
@@ -1329,13 +1339,23 @@ export default {
       return json({ ok: true, ...(auth.warning ? { warning: auth.warning } : {}) });
     }
 
-    // ── Forward to Discord webhook ────────────────────────────
-    if (!DISCORD_WEBHOOK_URL) return text('Webhook not configured', 500);
-    const res = await fetch(DISCORD_WEBHOOK_URL, {
+    // ── Forward a perk selection to Discord ───────────────────
+    // Any login may send one (the Ledger requires a login too). Only the
+    // embed is forwarded, with mentions disabled, so this can't be used as
+    // an open relay into the channel and claim codes never reach Discord.
+    if (body?.type !== 'perk_submission') return json({ error: 'unknown type' }, 400);
+    const dm = await verifyDMAuth(request, env);
+    if (!dm.ok) {
+      const player = await verifyCharacterAuth(body, env);
+      if (!player.ok) return json({ error: player.error }, 401);
+    }
+    if (!Array.isArray(body.embeds) || body.embeds.length !== 1) return json({ error: 'one embed required' }, 400);
+    if (!env.DISCORD_WEBHOOK_URL) return json({ error: 'Discord is not set up on the server yet' }, 500);
+    const res = await fetch(env.DISCORD_WEBHOOK_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
+      body: JSON.stringify({ embeds: body.embeds, allowed_mentions: { parse: [] } })
     });
-    return text(res.ok ? 'ok' : 'error', res.ok ? 200 : 500);
+    return json(res.ok ? { ok: true } : { error: 'Discord refused the message (HTTP ' + res.status + ')' }, res.ok ? 200 : 502);
   }
 };

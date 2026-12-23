@@ -402,10 +402,10 @@ body { display: flex; flex-direction: column; }
   </section>
 </main>
 
-<script src="auth.js?v=2"></script>
-<script src="spire-api.js?v=2"></script>
-<script src="spire-ui.js?v=1"></script>
-<script src="npc-editor.js?v=2"></script>
+<script src="auth.js?v=3"></script>
+<script src="spire-api.js?v=3"></script>
+<script src="spire-ui.js?v=2"></script>
+<script src="npc-editor.js?v=3"></script>
 <script>
 // ═══════════════════════════════════════════════════════════════
 //  Dramatis Personae — npcs-dm.html
@@ -494,20 +494,27 @@ async function loadAll() {
 // Deleted-NPC ids since the last successful save — passed to the merge-write
 // so another tab's copy can't resurrect them. (Same as the Atlas Workshop.)
 const _deletedNpcIds = new Set();
+// Edited since the last successful save: only these override the stored copy.
+const _changedNpcIds = new Set();
 
 async function saveNPCsKV(meta) {
   if (meta && meta.deletedId) _deletedNpcIds.add(meta.deletedId);
+  if (meta && meta.changedId) _changedNpcIds.add(meta.changedId);
   setStatus('Saving…', 'ing');
   // Merge-before-write: local wins by id, remote-only NPCs (added in the
   // Atlas or Chronicle Workshop, or another tab) are kept, deletions applied.
   const { ok, status, merged } = await API.dmPostMerged('npcs', 'npcs', npcs, {
     deletedIds: [..._deletedNpcIds],
+    changedIds: meta ? [..._changedNpcIds] : null,
   });
+  // A failed delete puts the record back in the list, so forget the request.
+  if (!ok && meta && meta.deletedId) _deletedNpcIds.delete(meta.deletedId);
   if (status === 401) { expire(); return false; }
   if (ok) {
     npcs.length = 0;           // adopt the merge in place — the shared NPC
     npcs.push(...merged);      // editor holds a reference to this array
     _deletedNpcIds.clear();
+    _changedNpcIds.clear();
   }
   localStorage.setItem('dm_npcs', JSON.stringify(npcs));
   setStatus(ok ? 'Saved' : 'Save failed', ok ? 'ok' : 'fail');

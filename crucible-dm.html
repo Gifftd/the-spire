@@ -178,9 +178,9 @@
   </style>
 </head>
 <body>
-<script src="auth.js?v=2"></script>
-<script src="spire-api.js?v=2"></script>
-<script src="spire-ui.js?v=1"></script>
+<script src="auth.js?v=3"></script>
+<script src="spire-api.js?v=3"></script>
+<script src="spire-ui.js?v=2"></script>
 <script src="encounter-schema.js?v=2"></script>
 
 <header class="topbar">
@@ -221,7 +221,7 @@
 </div>
 
 <!-- ?v=N cache-busters: bump whenever the module changes (GitHub Pages CDN caches hard). -->
-<script src="bestiary-merge.js?v=1"></script>
+<script src="bestiary-merge.js?v=2"></script>
 <script src="crucible-parser.js?v=2"></script>
 <script src="pc-features.js?v=1"></script>
 <script src="crucible-spatial.js?v=3"></script>
@@ -1460,7 +1460,8 @@ document.getElementById('btn-import-war-table').addEventListener('click', () => 
     pm.combat.maxHp = ip.maxHp || 30;
     pm.combat.hp = ip.maxHp || 30;
     pm.combat.ac = ip.ac || 16;
-    pm.combat.initBonus = ip.init || 2;
+    // ip.init is what they ROLLED last fight, not their bonus.
+    pm.combat.initBonus = Number.isFinite(+ip.initMod) && ip.initMod !== '' && ip.initMod != null ? +ip.initMod : 2;
     party.push(pm);
     expandedPC.add(pm.id);
     added++;
@@ -2094,7 +2095,7 @@ function renderBattlefieldPanel() {
     return `<button class="place-chip ${sel ? 'active' : ''} ${placed ? 'placed' : ''}"
                     style="--chip-color:${t.color}"
                     title="${placed ? 'Placed — click to reselect and move' : 'Click, then click a grid cell to place'}"
-                    onclick="selectPlacementToken('${t.key}')">${escapeHtml(t.name)}${placed ? ' ✓' : ''}</button>`;
+                    data-key="${escapeHtml(t.key)}" onclick="selectPlacementToken(this.dataset.key)">${escapeHtml(t.name)}${placed ? ' ✓' : ''}</button>`;
   }).join('');
   const placementRow = tokens.length ? `
       <div class="terrain-paint-row" style="align-items:center;">
@@ -2559,7 +2560,7 @@ function renderOverrideList(pick, root) {
         <span style="color:${pa.kind === 'unparsed' ? '#e77878' : 'var(--c-ink-faint)'};">${pa.kind}</span></summary>
       <div style="padding:0.5rem 0;">
         <label>Kind
-          <select onchange="overrideField('${pick.pickId}', ${idx}, 'kind', this.value); openOverridePanel('${pick.pickId}'); closeTopModal(); openOverridePanel('${pick.pickId}')">
+          <select onchange="overrideField('${pick.pickId}', ${idx}, 'kind', this.value); closeTopModal(); openOverridePanel('${pick.pickId}')">
             ${['attack','save','heal','multiattack','utility','unparsed'].map(k =>
               `<option value="${k}" ${pa.kind===k?'selected':''}>${k}</option>`).join('')}
           </select></label>
@@ -2719,6 +2720,7 @@ function overrideMonsterSpeed(pickId, ftValue) {
   if (!Number.isFinite(ft) || ft <= 0) return;
   pick.monster.speed = { ...(pick.monster.speed || {}), walk: ft };
   pick.monster.speedText = ft + ' ft.';
+  pick.monster._speedEdited = true;
   renderEncounter();
 }
 function overrideMonsterReach(pickId, ftValue) {
@@ -2726,6 +2728,7 @@ function overrideMonsterReach(pickId, ftValue) {
   const ft = parseInt(ftValue, 10);
   if (!Number.isFinite(ft) || ft <= 0) { pick.monster.reach = null; }
   else pick.monster.reach = ft;
+  pick.monster._reachEdited = true;
   renderEncounter();
 }
 
@@ -2770,10 +2773,11 @@ async function saveOverride(pickId) {
     const headers = Auth.dmHeaders ? Auth.dmHeaders() : {};
     const r = await fetch(WORKER_URL + '?type=bestiary_custom', { cache:'no-store', headers });
     if (r.status === 401) { alert('Save failed: DM session expired — sign in again.'); return; }
-    const current = r.ok ? await r.json() : [];
-    const list = Array.isArray(current) ? current
-               : (Array.isArray(current && current.monsters) ? current.monsters : []);
-    const idx = list.findIndex(x => x.name === m.name && (x._source || x.source || '') === (m._source || m.source || ''));
+    // Never carry on without the current list: saving would erase the rest.
+    if (!r.ok) { alert('Save failed: could not load your custom monsters (HTTP ' + r.status + '). Try again.'); return; }
+    const list = BestiaryMerge.arrayOf(await r.json());
+    const srcOf = x => x._source || x.source || (BestiaryMerge.isOverrideRecord(x) ? '' : 'custom');
+    const idx = list.findIndex(x => x.name === m.name && srcOf(x) === (m._source || m.source || ''));
     // _ownerActions is a runtime-only back-pointer the engine sets on
     // multiattack actions (so EV can resolve sub-attacks). It creates a
     // circular reference that breaks JSON.stringify on save. Strip it
@@ -2788,6 +2792,14 @@ async function saveOverride(pickId) {
       roleOverride: m.roleOverride || null,
       overriddenAt: new Date().toISOString(),
     };
+    if (m._speedEdited) { overrideRecord.speed = m.speed; overrideRecord.speedText = m.speedText; }
+    if (m._reachEdited) overrideRecord.reach = m.reach;
+    // Homebrew is edited in place. Stamping it as an override would make
+    // "Revert to base" delete the monster itself.
+    if (idx >= 0 && !BestiaryMerge.isOverrideRecord(list[idx])) {
+      delete overrideRecord.overriddenAt;
+      delete list[idx].overriddenAt;
+    }
     if (idx >= 0) list[idx] = { ...list[idx], ...overrideRecord };
     else list.push(overrideRecord);
     const saveR = await fetch(WORKER_URL, {
@@ -2862,7 +2874,8 @@ async function reparseCustomOverrides() {
       unparsedAfter += fresh.filter(pa => pa && pa.kind === 'unparsed').length;
       manualKept += manual.length;
       reparsed++;
-      if (isOverride && !manual.length && rec.regeneration == null && rec.roleOverride == null) {
+      if (isOverride && !manual.length && rec.regeneration == null && rec.roleOverride == null
+          && rec.speed == null && rec.reach == null) {
         pruned++;               // nothing DM-authored left — let the live parser own it
         continue;
       }

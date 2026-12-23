@@ -11,11 +11,14 @@
 
   // Fields that override records can supply. Non-null values overlay the
   // matching field on the imported base; null/undefined falls through.
-  const OVERRIDE_FIELDS = ['parsedActions', 'regeneration', 'roleOverride'];
+  const OVERRIDE_FIELDS = ['parsedActions', 'regeneration', 'roleOverride', 'speed', 'speedText', 'reach'];
 
   // A record is an override (vs. homebrew) iff it has an `overriddenAt` stamp.
+  // Except when it carries its own stat block: older Crucible versions stamped
+  // homebrew monsters too, and treating those as overrides lets "Revert"
+  // delete the only copy.
   function isOverrideRecord(m) {
-    return !!(m && m.overriddenAt);
+    return !!(m && m.overriddenAt && !Array.isArray(m.actions) && m.hp == null);
   }
 
   // Stable key for matching imported and override records.

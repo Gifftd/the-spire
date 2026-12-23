@@ -3,7 +3,7 @@
 <body>
 <pre id="out"></pre>
 <script>window.Auth = { WORKER_URL: 'https://example.invalid/' };</script>
-<script src="../spire-api.js?v=2"></script>
+<script src="../spire-api.js?v=3"></script>
 <script>
 const log = (msg) => document.getElementById('out').textContent += msg + '\n';
 let failed = 0;
@@ -46,6 +46,34 @@ check(m.length === 0, 'merge: deletion works across numeric/string ids');
 m = API.mergeById([], local, []);
 check(m.length === 3, 'merge: empty remote yields local as-is');
 
+// changedIds: only records this tab edited may override the remote copy
+m = API.mergeById(remote, [{ id: 'a', v: 'mine' }, { id: 'b', v: 'stale-b' }, { id: 'gone', v: 'x' }], [], ['a']);
+check(m.find(x => x.id === 'a').v === 'mine', 'changedIds: edited record wins');
+check(m.find(x => x.id === 'b').v === 'remote-b', 'changedIds: unedited record takes the remote copy');
+check(!m.find(x => x.id === 'gone'), 'changedIds: record deleted elsewhere stays deleted');
+
+// ── dmPostMerged ──
+Auth.dmHeaders = () => ({});
+(async () => {
+let posts = 0;
+const stub = (getRes) => { window.fetch = async (u, init) => {
+  if (init && init.method === 'POST') { posts++; return new Response('{}'); }
+  return getRes();
+}; };
+stub(() => { throw new Error('offline'); });
+let r = await API.dmPostMerged('npcs', 'npcs', local);
+check(!r.ok && posts === 0 && r.merged === local, 'dmPostMerged: failed re-read never posts');
+stub(() => new Response('{}', { status: 401 }));
+r = await API.dmPostMerged('npcs', 'npcs', local);
+check(!r.ok && r.status === 401 && posts === 0, 'dmPostMerged: 401 is passed through');
+stub(() => new Response('{"error":"x"}'));
+r = await API.dmPostMerged('npcs', 'npcs', local);
+check(!r.ok && posts === 0, 'dmPostMerged: non-list answer never posts');
+stub(() => new Response(JSON.stringify(remote)));
+r = await API.dmPostMerged('npcs', 'npcs', local, { deletedIds: ['c'] });
+check(r.ok && posts === 1 && r.merged.length === 3, 'dmPostMerged: good re-read merges and posts');
+
 log(failed ? `\n${failed} FAILED` : '\nALL PASS');
+})();
 </script>
 </body></html>

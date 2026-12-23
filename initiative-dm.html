@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Initiative Tracker — DM</title>
+<title>War Table — Initiative Tracker</title>
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=Crimson+Text:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="theme.css?v=2">
 <style>
@@ -21,6 +21,8 @@
   --active-glow: rgba(184,138,90,0.25);
   --lobby-accent: #3a6060;
   --lobby-bg: #0d1e1e;
+  --purple: #7050c0;
+  --purple-bg: rgba(112,80,192,0.10);
 }
 
 body {
@@ -294,7 +296,7 @@ body {
 .custom-cond-add input:focus { border-color: var(--c-brass); }
 .custom-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .custom-tag { font-family: var(--font-display); font-size: 0.6rem; letter-spacing: 0.06em; padding: 2px 6px 2px 8px; border-radius: 10px; border: 1px solid #7050c0; color: #c0a0f0; background: rgba(112,80,192,0.1); display: flex; align-items: center; gap: 4px; }
-.custom-tag-del { cursor: pointer; color: #a080e0; }
+.custom-tag-del { cursor: pointer; color: #a080e0; background: none; border: none; padding: 0 2px; font: inherit; }
 .custom-tag-del:hover { color: #f0a0f0; }
 .sync-status { font-family: var(--font-display); font-size: 0.6rem; letter-spacing: 0.08em; color: var(--c-ink-faint); text-align: center; padding-top: 0.4rem; }
 .sync-status.ok   { color: var(--c-success); }
@@ -491,9 +493,76 @@ body {
 .sb-panel .sb-empty { padding: 0.6rem; text-align: center; color: var(--c-ink-faint); font-style: italic; font-size: 0.85rem; }
 .sb-panel .sb-loading { padding: 0.6rem; text-align: center; color: var(--c-brass); font-style: italic; font-size: 0.85rem; }
 
+/* ── Row layout: lead (select + drag) | init | name | hp | ac | actions ── */
+.card-main {
+  display: grid;
+  grid-template-columns: auto 46px minmax(0,1fr) auto 36px auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+.combatant-card { scroll-margin-top: 130px; }
+.card-lead { display: flex; align-items: center; gap: 7px; }
+.sel-box { accent-color: var(--c-brass); width: 15px; height: 15px; cursor: pointer; margin: 0; }
+.combatant-card.is-selected { background: rgba(184,138,90,0.08); border-color: var(--c-brass-deep); }
+.init-input { width: 46px; text-align: center; font-family: var(--font-display); font-size: 1.05rem; font-weight: 600; color: var(--c-brass-bright); background: transparent; border: 1px solid transparent; border-radius: 3px; padding: 3px 0; outline: none; -moz-appearance: textfield; appearance: textfield; }
+.init-input:hover { border-color: var(--c-border-light); }
+.init-input:focus { border-color: var(--c-brass); background: var(--c-bg); }
+.init-input::-webkit-inner-spin-button, .quick-amt::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.combatant-name { flex-wrap: wrap; }
+.combatant-name .nm { overflow-wrap: anywhere; }
+.quick-amt { width: 46px; text-align: center; background: var(--c-bg); border: 1px solid var(--c-border-light); border-radius: 3px; color: var(--c-ink); font-family: var(--font-body); font-size: 0.9rem; padding: 3px 4px; outline: none; -moz-appearance: textfield; appearance: textfield; }
+.quick-amt:focus { border-color: var(--c-brass); box-shadow: 0 0 0 3px rgba(184,138,90,0.16); }
+.card-actions { align-items: center; }
+.react-btn { font-family: var(--font-display); font-size: 0.62rem; padding: 4px 7px; border-radius: 3px; border: 1px solid var(--c-teal); background: transparent; color: var(--c-teal-bright); cursor: pointer; }
+.react-btn.is-used { border-color: var(--c-border); color: var(--c-ink-faint); text-decoration: line-through; }
+.temp-hp { color: var(--c-teal-bright); }
+.cond-chip.is-saves { color: #e88; border-color: #844; background: rgba(196,96,76,0.12); }
+.exp-label--gap { margin-left: 6px; }
+.ds-pips { display: inline-flex; gap: 4px; }
+.ds-pip { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--c-ink-faint); background: transparent; cursor: pointer; padding: 0; }
+.ds-pip.ok.on   { background: var(--c-success); border-color: var(--c-success); }
+.ds-pip.fail.on { background: var(--c-error);   border-color: var(--c-error); }
+.timer-row { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 7px; font-size: 0.82rem; color: var(--c-ink-light); }
+.timer-row:empty { display: none; }
+.timer-row label { display: inline-flex; align-items: center; gap: 5px; }
+.timer-row input { width: 46px; }
+
+/* ── Multi-target bar + save prompts ── */
+.bulk-bar { position: sticky; top: 58px; z-index: 90; display: flex; flex-wrap: wrap; align-items: center; gap: 7px; background: var(--c-surface-3); border: 1px solid var(--c-brass); border-radius: var(--radius-sm); padding: 8px 12px; margin-bottom: 0.8rem; font-family: var(--font-display); font-size: 0.72rem; color: var(--c-brass-bright); box-shadow: var(--shadow-3); }
+.bulk-bar.hidden { display: none; }
+.bulk-bar select { background: var(--c-bg); color: var(--c-ink); border: 1px solid var(--c-border-light); border-radius: 3px; padding: 4px 6px; font-family: var(--font-body); font-size: 0.85rem; }
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; margin-bottom: 7px; border-left: 4px solid var(--c-warn); border-radius: var(--radius-sm); background: rgba(200,154,74,0.10); color: var(--c-ink); }
+.notice span { flex: 1; min-width: 180px; }
+.turn-info { font-size: 0.86rem; color: var(--c-ink-light); }
+.turn-info b { color: var(--c-brass-bright); font-weight: 600; }
+.shortcuts { font-size: 0.8rem; color: var(--c-ink-light); line-height: 1.7; }
+.shortcuts kbd { font-family: var(--font-mono); font-size: 0.7rem; border: 1px solid var(--c-border-light); border-radius: 3px; padding: 0 5px; color: var(--c-ink); }
+button.sync-status { background: none; border: none; cursor: pointer; }
+#sync-status-side { width: 100%; }
+.modal--confirm { max-width: 400px; padding: 1.3rem; }
+
 @media (max-width: 700px) {
-  .main { grid-template-columns: 1fr; }
+  .bestiary-row-head { flex-wrap: wrap; row-gap: 4px; }
+  .bestiary-row-nm { flex: 1 0 100%; }
+  .bestiary-row-head .bestiary-cr-chip { margin-left: auto; }
+  .main { grid-template-columns: minmax(0,1fr); }
   .sidebar { border-left: none; border-top: 1px solid var(--c-border); }
+  .topbar { padding: 0.6rem 0.8rem; gap: 0.5rem; }
+  .topbar h1 { display: none; }
+  .combatant-col { padding: 0.7rem; }
+  .bulk-bar { position: static; }
+  .card-main { grid-template-columns: auto 46px minmax(0,1fr) auto; }
+  .card-main .ac-badge { grid-row: 1; grid-column: 4; }
+  .hp-section { grid-column: 1 / 4; }
+  .card-actions { grid-column: 1 / -1; justify-content: flex-end; flex-wrap: wrap; }
+  .hp-bar-wrap { flex: 1; }
+  .btn-icon, .quick-amt, .react-btn { min-height: 34px; }
+  .bestiary-filters { grid-template-columns: 1fr 1fr; }
+  .bestiary-party { grid-template-columns: auto 1fr auto 1fr; }
+  .bestiary-party #bp-party-note { grid-column: 1 / -1; }
+  .modal-row { flex-wrap: wrap; }
 }
 </style>
 </head>
@@ -501,16 +570,19 @@ body {
 
 <!-- TOP BAR -->
 <div class="topbar">
-  <h1>⚔ Initiative — DM</h1>
+  <h1>⚔ War Table</h1>
   <span class="mode-pill lobby" id="mode-pill">LOBBY</span>
   <div class="round-display" id="round-display" style="display:none">ROUND <span id="round-num">1</span></div>
-  <button class="btn btn--brass" id="btn-next"    onclick="nextTurn()"   style="display:none">Next Turn ▶</button>
-  <button class="btn btn--ghost btn--sm" id="btn-sort"  onclick="sortByInit()" style="display:none">Sort ↓</button>
+  <div class="turn-info" id="turn-info" aria-live="polite"></div>
+  <button class="btn btn--ghost btn--sm" id="btn-prev" onclick="prevTurn()" style="display:none" title="Previous turn (P)">◀ Prev</button>
+  <button class="btn btn--brass" id="btn-next"    onclick="nextTurn()"   style="display:none" title="Next turn (N)">Next Turn ▶</button>
+  <button class="btn btn--ghost btn--sm" id="btn-undo" onclick="undo()" disabled title="Nothing to undo">↶ Undo</button>
+  <button class="btn btn--ghost btn--sm" id="btn-sort"  onclick="sortByInit()" title="Re-sort by initiative (keeps the current turn)">Sort ↓</button>
   <button class="btn btn-teal"  id="btn-start"  onclick="startCombat()">▶ Start Combat</button>
   <button class="btn btn--danger btn--sm" id="btn-end" onclick="endCombat()" style="display:none">■ End Combat</button>
   <button class="btn btn-purple btn--sm" id="btn-export" onclick="openExport()" style="display:none">Export Log</button>
   <a class="btn btn--ghost btn--sm" href="home.html" style="text-decoration:none">⌂ Home</a>
-  <div id="sync-status" class="sync-status">—</div>
+  <button type="button" id="sync-status" class="sync-status" onclick="forceSync()" title="Click to sync now">—</button>
 </div>
 
 <main class="main" id="main">
@@ -520,6 +592,17 @@ body {
       <span class="lobby-banner-icon">🔒</span>
       <span>You are in <strong>Lobby</strong> mode — players see "Combat incoming…" until you press Start Combat. Add enemies and set initiative freely.</span>
     </div>
+    <div class="bulk-bar hidden" id="bulk-bar">
+      <span id="bulk-count"></span>
+      <input type="number" class="quick-amt" id="bulk-amt" min="0" placeholder="amt" aria-label="Amount for selected combatants"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();bulkHp('dmg')}">
+      <button class="btn btn-red btn-sm" onclick="bulkHp('dmg')">Damage</button>
+      <button class="btn btn-red btn-sm" onclick="bulkHp('half')" title="Half damage, rounded down">Half</button>
+      <button class="btn btn-green btn-sm" onclick="bulkHp('heal')">Heal</button>
+      <select id="bulk-cond" aria-label="Condition for selected combatants" onchange="bulkCondition(this)"></select>
+      <button class="btn btn-ghost btn-sm" onclick="clearSelection()">Clear</button>
+    </div>
+    <div id="notices" aria-live="polite"></div>
     <div id="empty-state" class="empty-state">No combatants yet. Add PCs and enemies using the panel →</div>
     <div id="combatant-list"></div>
   </div>
@@ -544,6 +627,7 @@ body {
         </label>
         <button class="btn btn--brass" style="width:100%" onclick="addCombatant()">Add</button>
         <button class="btn btn--ghost btn--sm" style="width:100%;margin-top:6px" onclick="openBestiaryPicker()">📖 Add from Bestiary</button>
+        <button class="btn btn--ghost btn--sm" id="btn-add-party" style="width:100%" onclick="addParty()" title="Adds every campaign character not already here">Add the party</button>
       </div>
     </div>
 
@@ -581,7 +665,16 @@ body {
       </div>
     </div>
 
-    <div id="sync-status-side" class="sync-status">—</div>
+    <div class="sidebar-section">
+      <div class="sidebar-title">SHORTCUTS</div>
+      <div class="shortcuts">
+        <kbd>N</kbd> next turn · <kbd>P</kbd> previous<br>
+        <kbd>Ctrl/⌘ Z</kbd> undo · <kbd>A</kbd> add<br>
+        In the amount box: <kbd>Enter</kbd> damage, <kbd>Shift Enter</kbd> heal
+      </div>
+    </div>
+
+    <button type="button" id="sync-status-side" class="sync-status" onclick="forceSync()" title="Click to sync now">—</button>
   </div>
 </main>
 
@@ -642,7 +735,7 @@ body {
   <div class="modal">
     <div class="modal-header">
       <h2>⚔ End Combat — Carry Over</h2>
-      <button class="modal-close" onclick="closeCarryover()" aria-label="Close carryover dialog">✕</button>
+      <button class="modal-close" onclick="cancelCarryover()" aria-label="Close carryover dialog">✕</button>
     </div>
     <div class="modal-body">
       <p style="font-size:0.88rem;color:var(--c-ink-light);margin-bottom:1rem">
@@ -658,7 +751,7 @@ body {
       <div class="pc-carryover-list" id="pc-carryover-list"></div>
     </div>
     <div class="modal-footer">
-      <button class="btn btn--ghost" onclick="closeCarryover()">Cancel</button>
+      <button class="btn btn--ghost" onclick="cancelCarryover()">Cancel</button>
       <button class="btn btn--brass"  onclick="openExportFromCarryover()">Export log first</button>
       <button class="btn btn-teal"  onclick="confirmCarryover()">Confirm &amp; go to Lobby</button>
     </div>
@@ -760,17 +853,18 @@ body {
   </div>
 </div>
 
-<script src="auth.js?v=2"></script>
-<script src="spire-api.js?v=2"></script>
-<script src="spire-ui.js?v=1"></script>
-<script src="initiative-notes.js"></script>
-<script src="bestiary-merge.js"></script>
+<script src="auth.js?v=3"></script>
+<script src="spire-api.js?v=3"></script>
+<script src="spire-ui.js?v=2"></script>
+<script src="initiative-core.js?v=1"></script>
+<script src="bestiary-merge.js?v=2"></script>
 <script src="encounter-schema.js?v=2"></script>
 <script>
 // ═══════════════════════════════════════════════════════
 //  CONFIG
 // ═══════════════════════════════════════════════════════
 const WORKER_URL = API.WORKER_URL;
+const Core = InitiativeCore;
 
 // DM-only — bounce non-DMs to the homepage.
 if (!window.Auth || !Auth.requireRole('dm', { reason: 'The initiative tracker controls are for the DM only.' })) {
@@ -823,12 +917,6 @@ let syncTimer   = null;
 let _id         = 0;
 function uid() { return ++_id; }
 
-function escapeHTML(s) {
-  return String(s || '').replace(/[&<>"']/g, ch => ({
-    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
-  }[ch]));
-}
-
 function relTimeDM(ms) {
   if (!ms) return '';
   const diff = Date.now() - ms;
@@ -844,17 +932,115 @@ let exportCalledFromCarryover = false;
 // ═══════════════════════════════════════════════════════
 //  PERSISTENCE
 // ═══════════════════════════════════════════════════════
+// `init_session` is the whole live tracker (both modes), written on every
+// change so a refresh or crash mid-combat resumes exactly where it was.
+// `init_pcs` is the older PC-only save, kept as the fallback roster.
+const SESSION_KEY = 'init_session';
+let unsynced = false;   // true while players may be looking at an older state
+
 function savePCs() {
-  localStorage.setItem('init_pcs', JSON.stringify(state.combatants.filter(c => c.type === 'pc')));
+  try { localStorage.setItem('init_pcs', JSON.stringify(state.combatants.filter(c => c.type === 'pc'))); } catch {}
 }
 function loadPCs() {
-  try { return JSON.parse(localStorage.getItem('init_pcs') || '[]'); } catch { return []; }
+  try {
+    const a = JSON.parse(localStorage.getItem('init_pcs') || '[]');
+    return Array.isArray(a) ? a.map(Core.normalize) : [];
+  } catch { return []; }
+}
+function sessionSnapshot() {
+  return {
+    v: 1, savedAt: Date.now(), unsynced,
+    mode, round: state.round, activeIndex: state.activeIndex, combatants: state.combatants,
+    stagedWaves, stagedPicksByKey,
+    // While a recovered draft is being exported, combatLog is temporarily
+    // that draft's; the live one is parked in savedCombatLog.
+    combatLog: serializeCombatLog(savedCombatLog !== null ? savedCombatLog : combatLog),
+    currentDraftId,
+    encounterId: window.encounterId || null,
+    encounterStagedAt: window.encounterStagedAt || null,
+  };
+}
+function saveSession() {
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify(sessionSnapshot())); } catch {}
+}
+function loadSession() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    return s && Array.isArray(s.combatants) ? s : null;
+  } catch { return null; }
+}
+function applySession(s) {
+  mode = s.mode === 'combat' ? 'combat' : 'lobby';
+  state.round = Math.max(1, parseInt(s.round, 10) || 1);
+  state.combatants = s.combatants.map(Core.normalize);
+  state.activeIndex = Math.max(0, Math.min(parseInt(s.activeIndex, 10) || 0, state.combatants.length - 1));
+  stagedWaves = Array.isArray(s.stagedWaves) ? s.stagedWaves : [];
+  stagedPicksByKey = s.stagedPicksByKey || {};
+  combatLog = deserializeCombatLog(s.combatLog);
+  currentDraftId = s.currentDraftId || null;
+  window.encounterId = s.encounterId || null;
+  window.encounterStagedAt = s.encounterStagedAt || null;
+  bumpUid();
+}
+function bumpUid() {
+  state.combatants.forEach(c => { if (Number(c.id) > _id) _id = Number(c.id); });
 }
 function saveCustomConds() {
   localStorage.setItem('init_custom_conds', JSON.stringify(state.customConditions));
 }
 function loadCustomConds() {
   try { return JSON.parse(localStorage.getItem('init_custom_conds') || '[]'); } catch { return []; }
+}
+
+// Every change to the board ends here: log it, save it, draw it, send it.
+function commit() {
+  if (mode === 'combat') state.combatants.forEach(snapshotCombatant);
+  savePCs();
+  render();
+  pushState();
+}
+
+// ═══════════════════════════════════════════════════════
+//  UNDO
+// ═══════════════════════════════════════════════════════
+// Call pushUndo(label) BEFORE mutating. In-memory only; cleared when combat
+// starts or ends, because those also change draft bookkeeping.
+const undoStack = [];
+function pushUndo(label) {
+  undoStack.push({ label, snap: JSON.stringify({
+    round: state.round, activeIndex: state.activeIndex, combatants: state.combatants,
+    stagedWaves, log: serializeCombatLog(combatLog),
+  }) });
+  if (undoStack.length > 50) undoStack.shift();
+  updateUndoButton();
+}
+function clearUndo() { undoStack.length = 0; updateUndoButton(); }
+function updateUndoButton() {
+  const b = document.getElementById('btn-undo');
+  const top = undoStack[undoStack.length - 1];
+  b.disabled = !top;
+  b.title = top ? `Undo: ${top.label} (Ctrl/Cmd+Z)` : 'Nothing to undo';
+}
+function undo() {
+  const entry = undoStack.pop();
+  if (!entry) return;
+  const s = JSON.parse(entry.snap);
+  // Player notes belong to the players — never roll those back.
+  const notes = new Map(state.combatants.map(c => [c.id, c.playerNotes]));
+  state.round = s.round;
+  state.activeIndex = s.activeIndex;
+  state.combatants = s.combatants;
+  state.combatants.forEach(c => { if (notes.has(c.id)) c.playerNotes = notes.get(c.id); });
+  stagedWaves = s.stagedWaves;
+  combatLog = deserializeCombatLog(s.log);
+  notices = notices.filter(n => {
+    const c = byId(n.combatantId);
+    return c && c.conditions.includes('Concentration') && n.undoDepth <= undoStack.length;
+  });
+  updateUndoButton();
+  commit();
+  checkWaveReminders();
+  UI.toast('Undid: ' + entry.label);
 }
 
 // ═══════════════════════════════════════════════════════
@@ -913,6 +1099,7 @@ function pcEnemyCounts() {
 function currentDraftSnapshot(prev) {
   const counts = pcEnemyCounts();
   const isPending = prev?.status === 'pending-export';
+  const { combatLog: _log, unsynced: _u, ...live } = sessionSnapshot();
   return {
     id: currentDraftId,
     status: isPending ? 'pending-export' : 'in-progress',
@@ -928,40 +1115,52 @@ function currentDraftSnapshot(prev) {
     // still trigger the resolution loop (Task 4.9).
     encounterId: window.encounterId || null,
     encounterStagedAt: window.encounterStagedAt || null,
+    // The full board, so an in-progress combat can be resumed elsewhere.
+    live,
   };
 }
 
-// Upsert a draft into allDrafts by id, then POST. Network errors are
-// swallowed (degrade gracefully if the worker isn't redeployed yet).
-async function saveDrafts() {
-  try {
-    const res = await fetch(WORKER_URL, {
-      method: 'POST',
-      headers: Auth.dmHeaders(),
-      body: JSON.stringify({ type: 'combat_drafts', payload: allDrafts })
-    });
-    if (res.status === 401) {
-      // DM session expired or worker not yet redeployed. Don't logout —
-      // initiative_state writes will handle that. Just stop saving drafts.
-      return false;
-    }
-    return res.ok;
-  } catch {
-    return false;
-  }
+// combat_drafts is one whole array in KV. Until we have successfully read it,
+// posting would erase drafts we don't know about, so every save first makes
+// sure the remote list has been merged in.
+let draftsLoaded = false;
+const removedDraftIds = new Set();
+async function mergeRemoteDrafts() {
+  const remote = await loadDrafts();
+  if (!remote) return false;
+  const localIds = new Set(allDrafts.map(d => d.id));
+  allDrafts = remote.filter(d => d && !localIds.has(d.id) && !removedDraftIds.has(d.id)).concat(allDrafts);
+  draftsLoaded = true;
+  return true;
 }
 
+// POST allDrafts. Returns false on any failure (never throws).
+async function saveDrafts() {
+  if (!draftsLoaded && !(await mergeRemoteDrafts())) return false;
+  const { ok } = await API.dmPost('combat_drafts', allDrafts);
+  return ok;
+}
+
+// The array, or null when it could not be read.
 async function loadDrafts() {
   try {
-    const res = await fetch(WORKER_URL + '?type=combat_drafts', {
-      headers: Auth.dmHeaders()
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data) ? data : [];
-  } catch {
-    return [];
-  }
+    const data = await API.dmGet('combat_drafts');
+    return Array.isArray(data) ? data : null;
+  } catch { return null; }
+}
+
+// Cloud autosave of the running combat. Throttled: the local session already
+// covers a refresh, and Cloudflare KV has a daily write allowance.
+const DRAFT_SAVE_MS = 20000;
+let draftTimer = null;
+function queueDraftSave() {
+  if (!currentDraftId || draftTimer) return;
+  draftTimer = setTimeout(() => {
+    draftTimer = null;
+    if (!currentDraftId) return;
+    upsertDraft(currentDraftSnapshot(allDrafts.find(d => d.id === currentDraftId)));
+    saveDrafts();
+  }, DRAFT_SAVE_MS);
 }
 
 // Any in-progress draft with savedAt older than 24h is promoted to
@@ -988,13 +1187,13 @@ function upsertDraft(draft) {
 }
 
 function removeDraft(id) {
+  removedDraftIds.add(id);
   const idx = allDrafts.findIndex(d => d.id === id);
   if (idx >= 0) allDrafts.splice(idx, 1);
 }
 
 // When exporting a recovered draft (not the live combat), report the
-// draft's stored round count instead of state.round, which has been
-// reset to 1 in lobby mode.
+// draft's stored round count instead of state.round.
 function recoveredDraftRoundFallback() {
   if (exportingDraftId && exportingDraftId !== currentDraftId) {
     const d = allDrafts.find(x => x.id === exportingDraftId);
@@ -1026,38 +1225,56 @@ function renderDraftBanner() {
   const el = document.getElementById('draft-banner');
   if (!el) return;
   if (mode === 'combat') { el.classList.add('hidden'); return; }
-  const pending = allDrafts.filter(d => d.status === 'pending-export');
-  if (pending.length === 0) {
+  const shown = allDrafts.filter(d => d.id !== currentDraftId);
+  if (shown.length === 0) {
     el.classList.add('hidden');
     el.innerHTML = '';
     return;
   }
   // Newest first.
-  pending.sort((a, b) => (b.endedAt || b.savedAt || '').localeCompare(a.endedAt || a.savedAt || ''));
-  const rows = pending.map(d => {
+  shown.sort((a, b) => (b.endedAt || b.savedAt || '').localeCompare(a.endedAt || a.savedAt || ''));
+  const rows = shown.map(d => {
     const date  = formatDraftDate(d.endedAt || d.savedAt);
     const title = escapeHtml(d.title || 'Combat');
     const rounds = d.round || 0;
     const pcs    = d.pcCount || 0;
     const enem   = d.enemyCount || 0;
+    const id     = escapeHtml(d.id);
+    const running = d.status === 'in-progress';
     return `
-      <div class="draft-banner-row" data-draft-id="${escapeHtml(d.id)}">
+      <div class="draft-banner-row" data-draft-id="${id}">
         <div class="draft-banner-meta">
-          <div>${title} <span class="draft-date">— ${date}</span></div>
+          <div>${title}${running ? ' (still running)' : ''} <span class="draft-date">— ${date}</span></div>
           <div class="draft-date">${rounds} round${rounds === 1 ? '' : 's'}, ${pcs} PC${pcs === 1 ? '' : 's'} / ${enem} enem${enem === 1 ? 'y' : 'ies'}</div>
         </div>
         <div class="draft-banner-actions">
-          <button class="btn btn-gold btn-sm" onclick="handleBannerExport('${escapeHtml(d.id)}')">Export</button>
-          <button class="btn btn-ghost btn-sm" onclick="handleBannerDiscard('${escapeHtml(d.id)}')">Discard</button>
+          ${running && d.live ? `<button class="btn btn-teal btn-sm" onclick="handleBannerResume('${id}')">Resume</button>` : ''}
+          <button class="btn btn-gold btn-sm" onclick="handleBannerExport('${id}')">Export</button>
+          <button class="btn btn-ghost btn-sm" onclick="handleBannerDiscard('${id}')">Discard</button>
         </div>
       </div>
     `;
   }).join('');
-  const titleLine = pending.length === 1
-    ? '⚠ You have 1 un-exported combat from a previous session.'
-    : `⚠ You have ${pending.length} un-exported combats from previous sessions.`;
+  const titleLine = shown.length === 1
+    ? '⚠ You have 1 saved combat that has not been exported.'
+    : `⚠ You have ${shown.length} saved combats that have not been exported.`;
   el.innerHTML = `<div class="draft-banner-title">${titleLine}</div>${rows}`;
   el.classList.remove('hidden');
+}
+
+// Pick up a combat that was running in another browser (or before local
+// data was cleared).
+async function handleBannerResume(draftId) {
+  const d = allDrafts.find(x => x.id === draftId);
+  if (!d || !d.live) { renderDraftBanner(); return; }
+  if (state.combatants.length && !(await UI.confirmDialog(
+    'Resume that combat? It replaces everyone currently on this board.', { confirmLabel: 'Resume', danger: false }))) return;
+  applySession({ ...d.live, combatLog: d.combatLog, currentDraftId: d.id,
+    encounterId: d.encounterId, encounterStagedAt: d.encounterStagedAt });
+  clearUndo();
+  updateModeUI();
+  checkWaveReminders();
+  commit();
 }
 
 function handleBannerExport(draftId) {
@@ -1066,28 +1283,18 @@ function handleBannerExport(draftId) {
   // Stash the live combatLog so closeExport() can restore it.
   savedCombatLog = combatLog;
   combatLog = deserializeCombatLog(d.combatLog);
-  // Restore encounter context from the draft so the resolution loop in
-  // exportToChronicle / resolveEncounterAfterExport fires correctly (Task 4.9).
-  if (d.encounterId) {
-    window.encounterId = d.encounterId;
-    window.encounterStagedAt = d.encounterStagedAt || null;
-  }
   // Bind the modal to the recovered draft BEFORE opening, and tell
   // openExport() to skip its live-combatant snapshot (which would
   // pollute the recovered combatLog).
   exportingDraftId = draftId;
-  openExport({ fromDraft: true });
-  if (d.title) {
-    const titleEl = document.getElementById('exp-title');
-    if (titleEl) { titleEl.value = d.title; updatePreview(); }
-  }
+  openExport({ fromDraft: true, encounterId: d.encounterId || null, title: d.title || '' });
 }
 
 async function handleBannerDiscard(draftId) {
-  if (!confirm('Discard this combat log? This cannot be undone.')) return;
+  if (!(await UI.confirmDialog('Discard this combat log? This cannot be undone.', { confirmLabel: 'Discard' }))) return;
   removeDraft(draftId);
-  await saveDrafts();
   renderDraftBanner();
+  if (!(await saveDrafts())) UI.toast('Could not reach the server — that log may reappear.', 'error');
 }
 
 // ═══════════════════════════════════════════════════════
@@ -1098,69 +1305,66 @@ function initCombatLog() {
   state.combatants.forEach(snapshotCombatant);
 }
 function snapshotCombatant(c) {
-  if (!combatLog[c.id]) {
-    combatLog[c.id] = {
-      name: c.name, type: c.type,
-      startHp: c.hp, maxHp: c.maxHp, endHp: c.hp,
-      conditionsApplied: new Set(), notes: c.notes || ''
-    };
-  } else {
-    combatLog[c.id].endHp = c.hp;
-    combatLog[c.id].notes = c.notes || '';
-    c.conditions.forEach(cond => combatLog[c.id].conditionsApplied.add(cond));
-  }
+  const e = combatLog[c.id] || (combatLog[c.id] = {
+    name: c.name, type: c.type, startHp: c.hp, conditionsApplied: new Set(),
+  });
+  e.name  = c.name;
+  e.maxHp = c.maxHp;
+  e.endHp = c.hp;
+  e.notes = c.notes || '';
+  c.conditions.forEach(cond => e.conditionsApplied.add(cond));
 }
 
 // ═══════════════════════════════════════════════════════
 //  MODE CONTROL
 // ═══════════════════════════════════════════════════════
 function startCombat() {
+  if (!state.combatants.length) { UI.toast('Add some combatants first.', 'error'); return; }
   mode = 'combat';
+  state.round = 1;
+  state.combatants.sort(Core.compareInit);
+  state.combatants.forEach(c => { c.reactionUsed = false; });
+  state.activeIndex = Math.max(0, state.combatants.findIndex(c => !Core.isOut(c)));
   initCombatLog();
   currentDraftId = mintDraftId();
+  clearUndo();
   updateModeUI();
-  pushState();
+  commit();
+  checkWaveReminders();
+  revealActive();
 }
 
 async function endCombat() {
   // Snapshot everything before opening modal
   state.combatants.forEach(snapshotCombatant);
-  if (currentDraftId) {
-    const prev = allDrafts.find(d => d.id === currentDraftId);
-    const draft = currentDraftSnapshot(prev);
-    draft.status = 'pending-export';
-    draft.endedAt = nowIso();
-    upsertDraft(draft);
-    // Immediate (non-debounced) save: this is the user-visible safety
-    // milestone. If it fails, the carry-over modal still opens — the
-    // next pushState will retry. We KEEP currentDraftId set so that if
-    // the user picks "Export & Carry Over", openExport() binds the modal
-    // to this draft via exportingDraftId = currentDraftId. The id is
-    // cleared on the next startCombat() (which overwrites it) or on
-    // successful exportToChronicle().
-    await saveDrafts();
-  }
   openCarryover();
+  await markDraftEnded();
+}
+
+// Flip the running combat's draft to pending-export and save it right away:
+// this is the user-visible safety milestone. currentDraftId stays set until
+// the carry-over dialog is confirmed, so "Export log first" binds to it.
+async function markDraftEnded() {
+  if (!currentDraftId) return true;
+  const draft = currentDraftSnapshot(allDrafts.find(d => d.id === currentDraftId));
+  draft.status = 'pending-export';
+  draft.endedAt = nowIso();
+  upsertDraft(draft);
+  const ok = await saveDrafts();
+  if (!ok) UI.toast('Combat log is not saved online yet — export it before closing this tab.', 'error');
+  return ok;
 }
 
 function updateModeUI() {
   const inCombat = mode === 'combat';
+  const show = (id, on) => { document.getElementById(id).style.display = on ? '' : 'none'; };
   document.getElementById('mode-pill').className   = `mode-pill ${mode}`;
   document.getElementById('mode-pill').textContent  = inCombat ? 'COMBAT' : 'LOBBY';
-  document.getElementById('round-display').style.display = inCombat ? '' : 'none';
-  document.getElementById('btn-next').style.display      = inCombat ? '' : 'none';
-  document.getElementById('btn-sort').style.display      = inCombat ? '' : 'none';
-  document.getElementById('btn-start').style.display     = inCombat ? 'none' : '';
-  document.getElementById('btn-end').style.display       = inCombat ? '' : 'none';
-  document.getElementById('btn-export').style.display    = inCombat ? '' : 'none';
+  ['round-display','btn-prev','btn-next','btn-end','btn-export'].forEach(id => show(id, inCombat));
+  show('btn-start', !inCombat);
+  show('lobby-pc-section', !inCombat);
   document.getElementById('lobby-banner').classList.toggle('hidden', inCombat);
-  if (inCombat) {
-    document.getElementById('draft-banner').classList.add('hidden');
-  } else {
-    // Returning to lobby — re-render so any pending-export drafts surface.
-    renderDraftBanner();
-  }
-  document.getElementById('lobby-pc-section').style.display = inCombat ? 'none' : '';
+  renderDraftBanner();
 }
 
 // ═══════════════════════════════════════════════════════
@@ -1182,9 +1386,9 @@ function openCarryover() {
       row.innerHTML = `
         <div class="pc-carry-name">
           <span style="width:8px;height:8px;border-radius:50%;background:var(--pc-accent);display:inline-block;flex-shrink:0"></span>
-          ${c.name}
+          ${escapeHtml(c.name)}
           <span class="pc-carry-hp" style="color:${hpColor}">${c.hp} / ${c.maxHp} HP</span>
-          ${c.conditions.length > 0 ? `<span style="font-size:0.72rem;color:var(--c-ink-faint)">(${c.conditions.join(', ')})</span>` : ''}
+          ${c.conditions.length > 0 ? `<span style="font-size:0.72rem;color:var(--c-ink-faint)">(${escapeHtml(c.conditions.join(', '))})</span>` : ''}
         </div>
         <div class="carry-opts">
           <label class="carry-check">
@@ -1208,6 +1412,13 @@ function closeCarryover() {
   document.getElementById('carryover-modal').classList.add('hidden');
 }
 
+// Backing out of "End Combat": the fight goes on, so its draft is live again.
+function cancelCarryover() {
+  closeCarryover();
+  const d = currentDraftId && allDrafts.find(x => x.id === currentDraftId);
+  if (d) { d.status = 'in-progress'; d.endedAt = null; queueDraftSave(); }
+}
+
 function setAllCarry(field, val) {
   const pcs = state.combatants.filter(c => c.type === 'pc');
   pcs.forEach(c => {
@@ -1221,21 +1432,33 @@ function confirmCarryover() {
   pcs.forEach(c => {
     const keepHp   = document.getElementById(`carry-hp-${c.id}`)?.checked   ?? false;
     const keepCond = document.getElementById(`carry-cond-${c.id}`)?.checked ?? false;
-    if (!keepHp)   { c.hp = c.maxHp; c.dead = false; }
-    if (!keepCond) { c.conditions = []; }
+    if (!keepHp)   restoreFully(c);
+    if (!keepCond) { c.conditions = []; c.condTimers = {}; }
+    c.reactionUsed = false;
   });
 
   // Clear enemies, reset round, go to lobby
-  state.combatants = state.combatants.filter(c => c.type === 'pc');
+  state.combatants = pcs;
   state.round       = 1;
   state.activeIndex = 0;
   mode = 'lobby';
+  // This combat is over: unbind its draft and staged encounter so nothing
+  // done in the lobby (or the next fight) rewrites them. The draft carries
+  // its own encounterId for a later export.
+  currentDraftId = null;
+  window.encounterId = null;
+  window.encounterStagedAt = null;
+  stagedWaves = [];
+  stagedPicksByKey = {};
+  notices = [];
+  selectedIds.clear();
+  dismissReadAloud();
+  checkWaveReminders();
+  clearUndo();
 
   closeCarryover();
-  savePCs();
   updateModeUI();
-  render();
-  pushState();
+  commit();
 }
 
 function openExportFromCarryover() {
@@ -1247,6 +1470,16 @@ function openExportFromCarryover() {
 // ═══════════════════════════════════════════════════════
 //  ADD / REMOVE
 // ═══════════════════════════════════════════════════════
+function byId(id) { return state.combatants.find(c => String(c.id) === String(id)); }
+function names()  { return state.combatants.map(c => c.name); }
+
+// New arrivals slot into initiative order mid-combat; in the lobby they
+// just join the end (Start Combat sorts).
+function placeCombatant(c) {
+  if (mode === 'combat') Core.insertByInit(state, c);
+  else state.combatants.push(c);
+}
+
 function setAddType(t) {
   addType = t;
   document.getElementById('type-pc-btn').classList.toggle('active', t === 'pc');
@@ -1256,29 +1489,109 @@ function setAddType(t) {
 }
 
 function addCombatant() {
-  const name = document.getElementById('add-name').value.trim();
-  if (!name) { document.getElementById('add-name').focus(); return; }
-  const init  = parseInt(document.getElementById('add-init').value) || 0;
-  const maxHp = parseInt(document.getElementById('add-hp').value)   || 10;
-  const ac    = parseInt(document.getElementById('add-ac').value)    || 10;
-  const hidden = addType === 'enemy' && document.getElementById('add-hidden').checked;
-  const c = { id: uid(), name, type: addType, init, hp: maxHp, maxHp, ac, conditions: [], notes: '', dead: false, hidden };
-  state.combatants.push(c);
-  if (mode === 'combat') snapshotCombatant(c);
+  const nameEl = document.getElementById('add-name');
+  const name = nameEl.value.trim();
+  if (!name) { nameEl.focus(); return; }
+  const num = id => parseInt(document.getElementById(id).value, 10);
+  pushUndo('add ' + name);
+  placeCombatant(Core.normalize({
+    id: uid(), name, type: addType, init: num('add-init'),
+    maxHp: num('add-hp') || 10, ac: num('add-ac') || 10,
+    hidden: addType === 'enemy' && document.getElementById('add-hidden').checked,
+  }));
   ['add-name','add-init','add-hp','add-ac'].forEach(id => document.getElementById(id).value = '');
   document.getElementById('add-hidden').checked = false;
-  if (addType === 'pc') savePCs();
-  render(); pushState();
+  commit();
+  nameEl.focus();
+}
+
+// Bring in the campaign's characters, reading HP / AC / initiative from
+// their Hearth sheets where a field is labelled that way.
+async function addParty() {
+  const btn = document.getElementById('btn-add-party');
+  btn.disabled = true;
+  try {
+    const [chars, sheets] = await Promise.all([
+      API.get('character_list'),
+      API.dmGet('character_sheets').catch(() => []),
+    ]);
+    const have = new Set(state.combatants.filter(c => c.type === 'pc')
+      .flatMap(c => [c.characterId, c.name.trim().toLowerCase()]));
+    const fresh = (Array.isArray(chars) ? chars : [])
+      .filter(ch => ch && ch.name && !have.has(ch.id) && !have.has(ch.name.trim().toLowerCase()));
+    if (!fresh.length) { UI.toast('Everyone is already on the board.'); return; }
+    pushUndo('add party');
+    let blank = 0;
+    fresh.forEach(ch => {
+      const sheet = (Array.isArray(sheets) ? sheets : []).find(s => s && String(s.id) === String(ch.id));
+      const field = re => {
+        for (const sec of (sheet && sheet.sections) || [])
+          for (const f of sec.fields || [])
+            if (re.test((f.label || '').trim())) {
+              const nums = String(f.value || '').match(/[+-]?\d+/g);
+              if (nums) return parseInt(nums[nums.length - 1], 10);   // "31/40" → 40
+            }
+        return null;
+      };
+      const maxHp = field(/^(max(imum)?\.? (hp|hit points)|(hp|hit points)( ?\(?max(imum)?\)?)?)$/i);
+      if (!maxHp) blank++;
+      placeCombatant(Core.normalize({
+        id: uid(), name: ch.name, type: 'pc', characterId: ch.id, init: 0,
+        maxHp: maxHp || 10, ac: field(/^(ac|armou?r class)$/i) || 10,
+        initMod: field(/^init(iative)?( (mod|modifier|bonus))?$/i) || 0,
+      }));
+    });
+    commit();
+    UI.toast(`Added ${fresh.length} character${fresh.length === 1 ? '' : 's'}`
+      + (blank ? ` — ${blank} without HP on their sheet, set to 10` : ''), 'success');
+  } catch {
+    UI.toast('Could not load the party. Try again.', 'error');
+  } finally { btn.disabled = false; }
 }
 
 function removeCombatant(id) {
-  const c = state.combatants.find(x => x.id === id);
-  if (c && mode === 'combat') snapshotCombatant(c);
-  state.combatants = state.combatants.filter(x => x.id !== id);
-  if (state.activeIndex >= state.combatants.length) state.activeIndex = 0;
-  expandedIds.delete(id);
-  statblockOpenIds.delete(id);
-  savePCs(); render(); pushState();
+  const c = byId(id);
+  if (!c) return;
+  pushUndo('remove ' + c.name);
+  if (mode === 'combat') snapshotCombatant(c);
+  const round = state.round;
+  Core.remove(state, c.id, mode === 'combat');
+  forget([c.id]);
+  commit();
+  if (state.round !== round) checkWaveReminders();
+  UI.toast(`Removed ${c.name} — Undo brings them back`);
+}
+
+// Drop per-card UI state for combatants that left the board.
+function forget(ids) {
+  ids.forEach(id => { expandedIds.delete(id); statblockOpenIds.delete(id); selectedIds.delete(id); });
+  notices = notices.filter(n => !ids.includes(n.combatantId));
+}
+
+function duplicateCombatant(id) {
+  const c = byId(id);
+  if (!c) return;
+  pushUndo('duplicate ' + c.name);
+  const copy = Core.normalize({ ...c, id: uid(), hp: c.maxHp, tempHp: 0, dead: false,
+    conditions: [], condTimers: {}, deathSaves: null, reactionUsed: false, playerNotes: [], notes: '',
+    characterId: undefined,
+    name: Core.nextNames(c.name.replace(/ \d+$/, ''), 1, names())[0] });
+  Core.keepingActive(state, () => state.combatants.splice(state.combatants.indexOf(c) + 1, 0, copy));
+  commit();
+}
+
+function moveCombatant(id, dir) {
+  const from = state.combatants.findIndex(c => c.id === id), to = from + dir;
+  if (from < 0 || to < 0 || to >= state.combatants.length) return;
+  reorder(from, to);
+}
+function reorder(from, to) {
+  pushUndo('reorder');
+  Core.keepingActive(state, () => {
+    const [moved] = state.combatants.splice(from, 1);
+    state.combatants.splice(to, 0, moved);
+  });
+  commit();
 }
 
 // ═══════════════════════════════════════════════════════
@@ -1561,7 +1874,7 @@ function renderBestiaryList(){
 function bestiaryRowHTML(m){
   const inPicks = !!_BP.picks.find(p => p.id === m.id);
   return `
-    <div class="bestiary-row${inPicks?' in-picks':''}" id="bprow-${bpEsc(m.id)}" onclick="addPick('${bpEsc(m.id)}')">
+    <div class="bestiary-row${inPicks?' in-picks':''}" id="bprow-${bpEsc(m.id)}" data-pick="${bpEsc(m.id)}" onclick="addPick(this.dataset.pick)">
       <div class="bestiary-row-head">
         <div class="bestiary-row-nm">${bpEsc(m.name)}${m._custom?'<span class="bestiary-custom-chip">Custom</span>':''}${bestiarySourceChipHTML(m)}${bestiaryCategoryChipHTML(m)}<small>${bpEsc(m.size||'')} ${bpEsc(m.type||'')}${m.alignment?` · ${bpEsc(m.alignment)}`:''}</small></div>
         <div class="bestiary-row-meta">
@@ -1623,6 +1936,7 @@ function updatePick(id, field, val){
   } else if (field === 'hpOverride' || field === 'initOverride'){
     const n = parseInt(val, 10);
     p[field] = Number.isFinite(n) ? n : null;
+    return;   // redrawing here would drop the cursor mid-number
   } else {
     p[field] = !!val;
   }
@@ -1923,38 +2237,32 @@ function statblockHTML(m){
 
 function loadAllPicks(){
   if (!_BP.picks.length) return;
-  let spawned = 0;
+  pushUndo('add monsters');
+  let missing = 0;
   for (const p of _BP.picks){
     const m = _BP.monsters.find(x => x.id === p.id);
-    if (!m) continue;
+    if (!m) { missing++; continue; }
+    const mod = (m.initiative != null) ? m.initiative : (m.abilities?.dex?.mod ?? 0);
+    const labels = Core.nextNames(m.name || 'Monster', p.qty, names());
     for (let i = 0; i < p.qty; i++){
       // HP: explicit override → roll from formula → printed median
       let hp;
       if (Number.isFinite(p.hpOverride))               hp = p.hpOverride;
-      else if (p.rollHp && m.hpFormula)                hp = rollDiceFormula(m.hpFormula) ?? (m.hp ?? 10);
+      else if (p.rollHp && m.hpFormula)                hp = Math.max(1, rollDiceFormula(m.hpFormula) ?? (m.hp ?? 10));
       else                                              hp = (m.hp != null ? m.hp : 10);
       // Initiative: explicit override → 1d20 + mod → static initiativeScore → mod
       let init;
       if (Number.isFinite(p.initOverride)) init = p.initOverride;
-      else if (p.rollInit){
-        const mod = (m.initiative != null) ? m.initiative : (m.abilities?.dex?.mod ?? 0);
-        init = 1 + Math.floor(Math.random() * 20) + mod;
-      } else {
-        init = (m.initiativeScore != null) ? m.initiativeScore : ((m.initiative != null) ? m.initiative : 10);
-      }
-      const baseName = m.name || 'Monster';
-      const name = p.qty > 1 ? `${baseName} ${i+1}` : baseName;
-      const c = {
+      else if (p.rollInit)                 init = d20() + mod;
+      else init = (m.initiativeScore != null) ? m.initiativeScore : ((m.initiative != null) ? m.initiative : 10);
+      placeCombatant(Core.normalize({
         id: uid(),
-        name,
+        name: labels[i],
         type: 'enemy',
-        init,
-        hp,
-        maxHp: hp,
+        init, initMod: mod,
+        hp, maxHp: hp,
         ac: (m.ac != null) ? m.ac : 10,
-        conditions: [],
-        notes: '',
-        dead: false,
+        conditions: Array.isArray(p.startingConditions) ? p.startingConditions : [],
         hidden: p.hidden,
         bestiaryId: m.id,
         bestiarySource: m._custom ? 'custom' : (m.source || 'imported'),
@@ -1966,74 +2274,173 @@ function loadAllPicks(){
         // Propagate pickKey so wave reminders can identify which pick a
         // combatant came from (set when staging from an Anvil encounter).
         pickKey: p.pickKey || null
-      };
-      state.combatants.push(c);
-      if (mode === 'combat') snapshotCombatant(c);
-      spawned++;
+      }));
     }
   }
   // Empty the cart so the next picker open starts fresh.
   _BP.picks = [];
-  render();
-  pushState();
+  commit();
   closeBestiaryPicker();
+  if (missing) UI.toast(`${missing} monster${missing === 1 ? ' is' : 's are'} no longer in the bestiary and could not be added.`, 'error');
 }
 
 // ═══════════════════════════════════════════════════════
 //  HP
 // ═══════════════════════════════════════════════════════
-function adjustHP(id, delta) {
-  const c = state.combatants.find(x => x.id === id); if (!c) return;
-  c.hp   = Math.max(0, Math.min(c.maxHp, c.hp + delta));
-  c.dead = c.hp <= 0;
-  if (mode === 'combat') snapshotCombatant(c);
-  if (c.type === 'pc') savePCs();
-  render(); pushState();
+// kind: 'dmg' | 'half' | 'heal'. One call = one undo step, however many targets.
+function changeHp(ids, amount, kind) {
+  const targets = ids.map(byId).filter(Boolean);
+  const amt = kind === 'half' ? Math.floor(amount / 2) : amount;
+  if (!targets.length || !(amt > 0)) return;
+  const who = targets.length === 1 ? targets[0].name : targets.length + ' targets';
+  pushUndo(`${amt} ${kind === 'heal' ? 'healing' : 'damage'} to ${who}`);
+  targets.forEach(c => {
+    if (kind === 'heal') { Core.applyHeal(c, amt); return; }
+    const r = Core.applyDamage(c, amt);
+    if (r.concentrationDC && mode === 'combat') {
+      notices.push({ combatantId: c.id, dc: r.concentrationDC, undoDepth: undoStack.length });
+    }
+  });
+  commit();
 }
-function applyHpAdj(id, mode_) {
-  const inp = document.getElementById(`hp-adj-${id}`);
-  const amt = parseInt(inp.value); if (isNaN(amt) || amt <= 0) return;
-  adjustHP(id, mode_ === 'heal' ? amt : -amt); inp.value = '';
+function quickHp(id, kind) {
+  const inp = cardOf(id).querySelector('.quick-amt');
+  const typed = parseInt(inp.value, 10);
+  if (inp.value.trim() && !(typed > 0)) return;
+  inp.value = '';
+  changeHp([id], typed || 1, kind);
 }
-function setMaxHP(id, val) {
-  const c = state.combatants.find(x => x.id === id); if (!c) return;
-  const v = parseInt(val); if (isNaN(v) || v < 1) return;
-  c.maxHp = v; c.hp = Math.min(c.hp, v);
-  if (mode === 'combat') snapshotCombatant(c);
-  if (c.type === 'pc') savePCs();
-  render(); pushState();
+function restoreFully(c) {
+  c.hp = c.maxHp; c.tempHp = 0; c.dead = false; c.deathSaves = { ok: 0, fail: 0 };
+}
+
+// ── Concentration prompts ──
+let notices = [];   // [{ combatantId, dc, undoDepth }]
+function renderNotices() {
+  const root = document.getElementById('notices');
+  notices = notices.filter(n => byId(n.combatantId)?.conditions.includes('Concentration'));
+  root.innerHTML = notices.map((n, i) => `
+    <div class="notice">
+      <span><b>${escapeHtml(byId(n.combatantId).name)}</b>: concentration save, DC ${n.dc}</span>
+      <button class="btn btn-ghost btn-sm" onclick="resolveNotice(${i},true)">Held</button>
+      <button class="btn btn-red btn-sm" onclick="resolveNotice(${i},false)">Lost</button>
+    </div>`).join('');
+}
+function resolveNotice(i, held) {
+  const [n] = notices.splice(i, 1);
+  const c = n && byId(n.combatantId);
+  if (held || !c) { renderNotices(); return; }
+  pushUndo(c.name + ' loses concentration');
+  Core.removeCondition(c, 'Concentration');
+  commit();
+}
+
+// ── Multi-target ──
+const selectedIds = new Set();
+function renderBulkBar() {
+  document.getElementById('bulk-bar').classList.toggle('hidden', selectedIds.size === 0);
+  document.getElementById('bulk-count').textContent = selectedIds.size + ' selected';
+  const sel = document.getElementById('bulk-cond');
+  const all = STD_CONDITIONS.concat(state.customConditions);
+  if (document.activeElement !== sel) {
+    sel.innerHTML = '<option value="">Add condition…</option>'
+      + all.map(c => `<option>${escapeHtml(c)}</option>`).join('');
+  }
+}
+function clearSelection() { selectedIds.clear(); render(); }
+function bulkHp(kind) {
+  const inp = document.getElementById('bulk-amt');
+  const amt = parseInt(inp.value, 10);
+  if (!(amt > 0)) { inp.focus(); return; }
+  inp.value = '';
+  changeHp([...selectedIds], amt, kind);
+}
+function bulkCondition(sel) {
+  const cond = sel.value;
+  sel.value = '';
+  sel.blur();
+  if (!cond) return;
+  pushUndo(`${cond} on ${selectedIds.size} targets`);
+  selectedIds.forEach(id => {
+    const c = byId(id);
+    if (c && !c.conditions.includes(cond)) c.conditions.push(cond);
+  });
+  commit();
 }
 
 // ═══════════════════════════════════════════════════════
 //  FIELDS
 // ═══════════════════════════════════════════════════════
-function setInit(id, val) { const c = state.combatants.find(x=>x.id===id); if(!c) return; c.init = parseInt(val)||0; if(c.type==='pc') savePCs(); pushState(); }
-function setAC(id, val)   { const c = state.combatants.find(x=>x.id===id); if(!c) return; c.ac   = parseInt(val)||10; if(c.type==='pc') savePCs(); pushState(); }
-function setName(id, val) { const c = state.combatants.find(x=>x.id===id); if(!c) return; c.name = val; if(combatLog[id]) combatLog[id].name=val; if(c.type==='pc') savePCs(); pushState(); }
-function setNotes(id, val){ const c = state.combatants.find(x=>x.id===id); if(!c) return; c.notes=val; if(combatLog[id]) combatLog[id].notes=val; pushState(); }
+const FIELD_LABELS = { name:'name', init:'initiative', initMod:'initiative modifier', ac:'AC', hp:'HP', maxHp:'max HP', tempHp:'temp HP', notes:'notes' };
+function setField(id, field, raw) {
+  const c = byId(id);
+  if (!c) return;
+  let val = raw;
+  if (field === 'name') val = raw.trim();
+  else if (field !== 'notes') val = parseInt(raw, 10);
+  const invalid = field === 'name' ? !val : field !== 'notes' && !Number.isFinite(val);
+  if (invalid || c[field] === val) { render(); return; }
+  pushUndo(`${c.name}'s ${FIELD_LABELS[field]}`);
+  if (field === 'hp') {
+    c.hp = Math.max(0, Math.min(c.maxHp, val));
+    c.dead = c.hp <= 0;
+    if (c.hp > 0) c.deathSaves = { ok: 0, fail: 0 };
+  } else if (field === 'maxHp') {
+    c.maxHp = Math.max(1, val);
+    c.hp = Math.min(c.hp, c.maxHp);
+  } else if (field === 'tempHp') c.tempHp = Math.max(0, val);
+  else c[field] = val;
+  commit();
+}
+
+// Click the pip you want filled; click the last filled one to clear it.
+function setDeathSave(id, kind, n) {
+  const c = byId(id);
+  if (!c) return;
+  pushUndo(c.name + "'s death save");
+  c.deathSaves[kind] = c.deathSaves[kind] === n ? n - 1 : n;
+  if (c.deathSaves.ok >= 3)   UI.toast(c.name + ' is stable', 'success');
+  if (c.deathSaves.fail >= 3) UI.toast(c.name + ' has died', 'error');
+  commit();
+}
+function toggleReaction(id) {
+  const c = byId(id);
+  if (!c) return;
+  pushUndo(c.name + "'s reaction");
+  c.reactionUsed = !c.reactionUsed;
+  commit();
+}
 
 // ═══════════════════════════════════════════════════════
 //  CONDITIONS
 // ═══════════════════════════════════════════════════════
 function toggleCondition(id, cond) {
-  const c = state.combatants.find(x=>x.id===id); if(!c) return;
-  const idx = c.conditions.indexOf(cond);
-  if (idx >= 0) c.conditions.splice(idx, 1);
-  else { c.conditions.push(cond); if (combatLog[id]) combatLog[id].conditionsApplied.add(cond); }
-  if (c.type==='pc') savePCs();
-  render(); pushState();
+  const c = byId(id); if (!c) return;
+  const on = c.conditions.includes(cond);
+  pushUndo(`${on ? 'remove' : 'add'} ${cond} (${c.name})`);
+  if (on) Core.removeCondition(c, cond);
+  else c.conditions.push(cond);
+  commit();
+}
+function setConditionTimer(id, cond, raw) {
+  const c = byId(id); if (!c) return;
+  const n = parseInt(raw, 10);
+  pushUndo(`${cond} timer (${c.name})`);
+  if (n > 0) c.condTimers[cond] = n; else delete c.condTimers[cond];
+  commit();
 }
 function addCustomCondition() {
   const inp = document.getElementById('custom-cond-input');
   const val = inp.value.trim();
-  if (!val || state.customConditions.includes(val)) return;
+  if (!val || STD_CONDITIONS.includes(val) || state.customConditions.includes(val)) return;
   state.customConditions.push(val); inp.value = '';
   saveCustomConds(); render();
 }
 function removeCustomCondition(cond) {
+  pushUndo('remove ' + cond + ' from everyone');
   state.customConditions = state.customConditions.filter(c=>c!==cond);
-  state.combatants.forEach(c => { c.conditions = c.conditions.filter(x=>x!==cond); });
-  saveCustomConds(); render(); pushState();
+  state.combatants.forEach(c => Core.removeCondition(c, cond));
+  saveCustomConds(); commit();
 }
 
 // ═══════════════════════════════════════════════════════
@@ -2041,205 +2448,408 @@ function removeCustomCondition(cond) {
 // ═══════════════════════════════════════════════════════
 function nextTurn() {
   if (state.combatants.length === 0 || mode !== 'combat') return;
-  state.activeIndex = (state.activeIndex + 1) % state.combatants.length;
-  if (state.activeIndex === 0) {
-    state.round++;
-    checkWaveReminders();
-  }
-  render(); pushState();
+  pushUndo('next turn');
+  const r = Core.step(state, 1);
+  if (r.newRound) checkWaveReminders();
+  commit();
+  revealActive();
+  const c = state.combatants[state.activeIndex];
+  if (r.expired.length) UI.toast(r.expired.map(e => `${e.cond} ends on ${e.name}`).join(' · '));
+  else if (c.type === 'pc' && c.hp === 0 && c.deathSaves.ok < 3 && c.deathSaves.fail < 3) UI.toast(`${c.name} rolls a death save`);
 }
-function sortByInit() { state.combatants.sort((a,b)=>b.init-a.init); state.activeIndex=0; render(); pushState(); }
-function rollForAll()     { state.combatants.forEach(c=>{c.init=Math.ceil(Math.random()*20);}); sortByInit(); }
-function rollForEnemies() { state.combatants.filter(c=>c.type==='enemy').forEach(c=>{c.init=Math.ceil(Math.random()*20);}); sortByInit(); }
-function clearEnemies() { state.combatants=state.combatants.filter(c=>c.type==='pc'); if(state.activeIndex>=state.combatants.length)state.activeIndex=0; render(); pushState(); }
-function clearAll() { if(!confirm('Clear all combatants?'))return; state.combatants=[]; state.round=1; state.activeIndex=0; render(); pushState(); }
+function prevTurn() {
+  if (state.combatants.length === 0 || mode !== 'combat') return;
+  pushUndo('previous turn');
+  if (!Core.step(state, -1).moved) { undoStack.pop(); updateUndoButton(); return; }
+  checkWaveReminders();
+  commit();
+  revealActive();
+}
+function revealActive() {
+  const c = state.combatants[state.activeIndex];
+  if (c) cardOf(c.id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+// Who acts after the current turn (null when nobody else can).
+function onDeck() {
+  const n = state.combatants.length;
+  for (let k = 1; k < n; k++) {
+    const c = state.combatants[(state.activeIndex + k) % n];
+    if (!Core.isOut(c)) return c;
+  }
+  return null;
+}
+
+function d20() { return 1 + Math.floor(Math.random() * 20); }
+function resort() {
+  if (mode === 'combat') Core.sort(state);
+  else { state.combatants.sort(Core.compareInit); state.activeIndex = 0; }
+}
+function sortByInit() { pushUndo('sort'); resort(); commit(); }
+function rollInitFor(list, label) {
+  if (!list.length) return;
+  pushUndo(label);
+  list.forEach(c => { c.init = d20() + (c.initMod || 0); });
+  resort();
+  commit();
+}
+function rollForAll()     { rollInitFor(state.combatants, 'roll all'); }
+function rollForEnemies() { rollInitFor(state.combatants.filter(c => c.type === 'enemy'), 'roll enemies'); }
+
+function clearEnemies() {
+  const gone = state.combatants.filter(c => c.type === 'enemy');
+  if (!gone.length) return;
+  pushUndo('clear enemies');
+  Core.keepingActive(state, () => { state.combatants = state.combatants.filter(c => c.type === 'pc'); });
+  forget(gone.map(c => c.id));
+  commit();
+}
+async function clearAll() {
+  if (!state.combatants.length) return;
+  if (!(await UI.confirmDialog('Clear all combatants, including the PCs?', { confirmLabel: 'Clear all' }))) return;
+  pushUndo('clear all');
+  forget(state.combatants.map(c => c.id));
+  state.combatants = []; state.round = 1; state.activeIndex = 0;
+  commit();
+}
 
 function toggleVisibility(id) {
-  const c = state.combatants.find(x => x.id === id); if (!c) return;
+  const c = byId(id); if (!c) return;
+  pushUndo((c.hidden ? 'reveal ' : 'hide ') + c.name);
   c.hidden = !c.hidden;
-  render(); pushState();
+  commit();
 }
 
 function resetAllPCHp() {
-  state.combatants.filter(c => c.type === 'pc').forEach(c => { c.hp = c.maxHp; c.dead = false; });
-  savePCs(); render(); pushState();
+  pushUndo('restore party HP');
+  state.combatants.filter(c => c.type === 'pc').forEach(restoreFully);
+  commit();
 }
 
 function clearAllPCConditions() {
-  state.combatants.filter(c => c.type === 'pc').forEach(c => { c.conditions = []; });
-  savePCs(); render(); pushState();
+  pushUndo('clear party conditions');
+  state.combatants.filter(c => c.type === 'pc').forEach(c => { c.conditions = []; c.condTimers = {}; });
+  commit();
 }
 
-// ═══════════════════════════════════════════════════════
-// ═══════════════════════════════════════════════════════
 function hpColor(hp, max) { const p=hp/max; return p>0.6?'#2d6a3f':p>0.3?'#c87800':'#c0392b'; }
 
 // ═══════════════════════════════════════════════════════
 //  RENDER
 // ═══════════════════════════════════════════════════════
+// Cards are updated in place, keyed by combatant id, and never rebuilt:
+// notes arrive from players every few seconds, and a rebuild would wipe
+// whatever the DM is typing. All events are delegated from
+// #combatant-list through data-act / data-field, so no user text ever ends
+// up inside an inline handler.
+const listEl = document.getElementById('combatant-list');
+function cardOf(id) { return listEl.querySelector(`:scope > [data-id="${id}"]`); }
 function toggleExpand(id) { if(expandedIds.has(id)) expandedIds.delete(id); else expandedIds.add(id); render(); }
 
 function render() {
   document.getElementById('round-num').textContent = state.round;
-  const list  = document.getElementById('combatant-list');
-  const empty = document.getElementById('empty-state');
-  empty.style.display = state.combatants.length === 0 ? 'block' : 'none';
-  list.innerHTML = '';
+  document.getElementById('empty-state').style.display = state.combatants.length === 0 ? 'block' : 'none';
 
+  const stale = new Map([...listEl.children].map(el => [el.dataset.id, el]));
   state.combatants.forEach((c, idx) => {
-    const isActive   = idx === state.activeIndex && mode === 'combat';
-    const isExpanded = expandedIds.has(c.id);
-    const hpPct      = Math.max(0, (c.hp / c.maxHp) * 100);
-    const isPC       = c.type === 'pc';
-
-    const card = document.createElement('div');
-    card.className = `combatant-card is-${c.type}${isActive?' is-active':''}${c.dead?' is-dead':''}${isExpanded?' expanded':''}${c.hidden?' is-hidden':''}`;
-    card.draggable = true;
-
-    const stdPills = STD_CONDITIONS.map(cond => {
-      const on = c.conditions.includes(cond);
-      return `<button class="cond-pill${on?' active':''}" onclick="event.stopPropagation();toggleCondition(${c.id},'${cond}')">${cond}</button>`;
-    }).join('');
-    const customPills = state.customConditions.map(cond => {
-      const on = c.conditions.includes(cond);
-      return `<button class="cond-pill${on?' custom-active':''}" onclick="event.stopPropagation();toggleCondition(${c.id},'${cond}')">${cond}</button>`;
-    }).join('');
-
-    const condChips = c.conditions.length > 0
-      ? `<div class="cond-chips">${c.conditions.map(cond=>`<span class="cond-chip">${cond}</span>`).join('')}</div>` : '';
-
-    const acHeader = isPC
-      ? `<div class="ac-badge"><small>AC</small>${c.ac}</div>`
-      : `<div style="min-width:36px"></div>`;
-
-    // Reveal button — only for enemies, always shown to DM
-    const revealBtn = !isPC
-      ? `<button class="reveal-btn ${c.hidden ? '' : 'is-visible'}" onclick="event.stopPropagation();toggleVisibility(${c.id})">${c.hidden ? '👁 Reveal' : '🙈 Hide'}</button>`
-      : '';
-
-    const hiddenBadge = c.hidden ? `<span class="hidden-badge">HIDDEN</span>` : '';
-
-    card.innerHTML = `
-      <div class="card-main" onclick="toggleExpand(${c.id})">
-        <span class="drag-handle" onclick="event.stopPropagation()">⠿</span>
-        <div class="init-badge">${c.init}</div>
-        <div>
-          <div class="combatant-name">
-            <span class="type-dot ${c.type}"></span>
-            ${isActive ? '<span class="active-arrow">▶</span>' : ''}
-            ${c.name}
-            ${c.bestiarySource ? sourceChipHTML(c.bestiarySource) : ''}
-            ${c.bestiaryCategory ? `<span class="bestiary-cat-chip ${c.bestiaryCategory}" title="Flee Mortals encounter category">${({minion:'Minion',solo:'Solo',companion:'Companion',retainer:'Retainer','villain-party':'Villain'})[c.bestiaryCategory]||c.bestiaryCategory}</span>` : ''}
-            ${hiddenBadge}
-          </div>
-          ${condChips}
-        </div>
-        <div class="hp-section">
-          <div class="hp-bar-wrap"><div class="hp-bar" style="width:${hpPct}%;background:${hpColor(c.hp,c.maxHp)}"></div></div>
-          <div class="hp-text">${c.hp}/${c.maxHp}</div>
-        </div>
-        ${acHeader}
-        <div class="card-actions" onclick="event.stopPropagation()">
-          ${revealBtn}
-          <button class="btn btn-ghost btn-icon btn-sm" onclick="adjustHP(${c.id},-1)">−</button>
-          <button class="btn btn-ghost btn-icon btn-sm" onclick="adjustHP(${c.id},1)">+</button>
-          <button class="btn btn-red btn-icon btn-sm"   onclick="removeCombatant(${c.id})">✕</button>
-        </div>
-      </div>
-      <div class="card-expanded">
-        <div class="exp-row">
-          <span class="exp-label">NAME</span>
-          <input class="exp-input wide" type="text" value="${c.name}" onchange="setName(${c.id},this.value)" onclick="event.stopPropagation()">
-          <span class="exp-label">INIT</span>
-          <input class="exp-input narrow" type="number" value="${c.init}" onchange="setInit(${c.id},this.value)" onclick="event.stopPropagation()">
-          <span class="exp-label">AC</span>
-          <input class="exp-input narrow" type="number" value="${c.ac}" onchange="setAC(${c.id},this.value)" onclick="event.stopPropagation()">
-        </div>
-        <div class="exp-row">
-          <span class="exp-label">HP</span>
-          <div class="hp-adj">
-            <button class="btn btn-red btn-sm" onclick="event.stopPropagation();applyHpAdj(${c.id},'dmg')">Dmg</button>
-            <input class="exp-input" id="hp-adj-${c.id}" type="number" min="0" placeholder="amt" style="width:56px"
-              onclick="event.stopPropagation()"
-              onkeydown="if(event.key==='Enter'){event.preventDefault();applyHpAdj(${c.id},'dmg')}">
-            <button class="btn btn-green btn-sm" onclick="event.stopPropagation();applyHpAdj(${c.id},'heal')">Heal</button>
-          </div>
-          <div class="hp-current">${c.hp} / ${c.maxHp}</div>
-          <span class="exp-label">MAX HP</span>
-          <input class="exp-input narrow" type="number" value="${c.maxHp}" onchange="setMaxHP(${c.id},this.value)" onclick="event.stopPropagation()">
-        </div>
-        <div class="conditions-wrap">
-          <span class="exp-label">CONDITIONS</span>
-          <div class="conditions-grid">${stdPills}${customPills}</div>
-        </div>
-        <div>
-          <span class="exp-label">DM NOTES (NOT SHOWN TO PLAYERS)</span>
-          <textarea class="notes-input" onclick="event.stopPropagation()" onchange="setNotes(${c.id},this.value)" placeholder="Secret notes…">${c.notes}</textarea>
-        </div>
-        ${(() => {
-          const notes = Array.isArray(c.playerNotes) ? c.playerNotes : [];
-          if (notes.length === 0) return '';
-          const sorted = notes.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-          const lines = sorted.map(n => {
-            const safeBody = escapeHTML(n.body || '');
-            const author   = escapeHTML(n.authorName || '?');
-            const vis      = n.visibility === 'private' ? 'private' : 'party';
-            const rel      = relTimeDM(n.createdAt);
-            return `
-              <div class="pn-item">
-                <span class="pn-body">"${safeBody}"</span>
-                <span class="pn-meta">— ${author}</span>
-                <span class="pn-meta pn-vis ${vis}">${vis}</span>
-                <span class="pn-meta">${rel}</span>
-              </div>
-            `;
-          }).join('');
-          return `
-            <div class="player-notes-section">
-              <div class="pn-header">📝 Player notes (${notes.length})</div>
-              ${lines}
-            </div>
-          `;
-        })()}
-        ${c.bestiaryId ? `
-        <div class="sb-toggle-row">
-          <button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();toggleStatblock(${c.id})">
-            ${statblockOpenIds.has(c.id) ? '▾ Hide stat block' : '📖 View stat block'}
-          </button>
-        </div>
-        ${statblockOpenIds.has(c.id) ? `
-          <div class="sb-panel show" onclick="event.stopPropagation()">
-            ${(() => {
-              if (!_BP.loaded) return '<div class="sb-loading">Loading bestiary…</div>';
-              const m = findCombatantStatblock(c);
-              return m ? statblockHTML(m)
-                       : `<div class="sb-empty">Stat block not found in bestiary (id <code>${bpEsc(c.bestiaryId)}</code>). It may have been removed from KV.</div>`;
-            })()}
-          </div>` : ''}
-        ` : ''}
-      </div>
-    `;
-
-    card.addEventListener('dragstart', e => { dragSrc=c.id; card.classList.add('dragging'); e.dataTransfer.effectAllowed='move'; });
-    card.addEventListener('dragend',   () => { card.classList.remove('dragging'); document.querySelectorAll('.drag-over').forEach(el=>el.classList.remove('drag-over')); });
-    card.addEventListener('dragover',  e => { e.preventDefault(); card.classList.add('drag-over'); });
-    card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
-    card.addEventListener('drop', e => {
-      e.preventDefault(); card.classList.remove('drag-over');
-      if (dragSrc===c.id) return;
-      const fi=state.combatants.findIndex(x=>x.id===dragSrc), ti=state.combatants.findIndex(x=>x.id===c.id);
-      if (fi<0||ti<0) return;
-      const [moved]=state.combatants.splice(fi,1); state.combatants.splice(ti,0,moved);
-      render(); pushState();
-    });
-
-    list.appendChild(card);
+    const key = String(c.id);
+    let card = stale.get(key);
+    stale.delete(key);
+    if (!card) card = buildCard(c);
+    // Moving a node drops focus inside it, so only move what is out of place.
+    if (listEl.children[idx] !== card) listEl.insertBefore(card, listEl.children[idx] || null);
+    updateCard(card, c, idx);
   });
+  stale.forEach(el => el.remove());
 
-  document.getElementById('custom-list').innerHTML = state.customConditions.map(cond =>
-    `<div class="custom-tag">${cond}<span class="custom-tag-del" onclick="removeCustomCondition('${cond}')">✕</span></div>`
-  ).join('');
+  const active = mode === 'combat' && state.combatants[state.activeIndex];
+  const next = active && onDeck();
+  document.getElementById('turn-info').innerHTML = active
+    ? `Now <b>${escapeHtml(active.name)}</b>${next ? ` · next ${escapeHtml(next.name)}` : ''}` : '';
+
+  setHTML(document.getElementById('custom-list'), state.customConditions.map(cond =>
+    `<div class="custom-tag">${escapeHtml(cond)}<button type="button" class="custom-tag-del" data-cond="${escapeHtml(cond)}" aria-label="Remove ${escapeHtml(cond)}">✕</button></div>`
+  ).join(''));
+  renderNotices();
+  renderBulkBar();
 }
+
+// Write innerHTML only when the markup really changed.
+function setHTML(el, html) {
+  if (el._html === html) return;
+  el._html = html;
+  el.innerHTML = html;
+}
+// Set an input without trampling one being typed in. `committedEl` is the
+// field whose change is being applied right now; it shows the stored value.
+let committedEl = null;
+function setValue(el, v) {
+  if (el === document.activeElement && el !== committedEl) return;
+  if (el.value !== String(v)) el.value = v;
+}
+
+const CATEGORY_LABELS = { minion:'Minion', solo:'Solo', companion:'Companion', retainer:'Retainer', 'villain-party':'Villain' };
+function buildCard(c) {
+  const card = document.createElement('div');
+  card.dataset.id = c.id;
+  const n = escapeHtml(c.name);
+  const field = (label, name, cls, extra) =>
+    `<span class="exp-label">${label}</span><input class="exp-input ${cls}" data-field="${name}" aria-label="${label}" ${extra}>`;
+  card.innerHTML = `
+    <div class="card-main">
+      <span class="card-lead">
+        <input type="checkbox" class="sel-box" data-act="select" aria-label="Select ${n}" title="Select for group damage or conditions">
+        <span class="drag-handle" title="Drag to reorder">⠿</span>
+      </span>
+      <input class="init-input" type="number" data-field="init" aria-label="Initiative for ${n}" title="Initiative">
+      <div>
+        <div class="combatant-name">
+          <span class="type-dot ${c.type}"></span>
+          <span class="active-arrow">▶</span>
+          <span class="nm"></span>
+          ${sourceChipHTML(c.bestiarySource)}
+          ${c.bestiaryCategory ? `<span class="bestiary-cat-chip ${escapeHtml(c.bestiaryCategory)}" title="Flee Mortals encounter category">${escapeHtml(CATEGORY_LABELS[c.bestiaryCategory] || c.bestiaryCategory)}</span>` : ''}
+          <span class="hidden-badge">HIDDEN</span>
+        </div>
+        <div class="cond-chips"></div>
+      </div>
+      <div class="hp-section">
+        <div class="hp-bar-wrap"><div class="hp-bar"></div></div>
+        <div class="hp-text"></div>
+      </div>
+      <div class="ac-badge"><small>AC</small><span class="ac-val"></span></div>
+      <div class="card-actions">
+        <button type="button" class="react-btn" data-act="reaction">React</button>
+        ${c.type === 'enemy' ? '<button type="button" class="reveal-btn" data-act="reveal"></button>' : ''}
+        <button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="dmg" title="Damage (Enter)" aria-label="Damage ${n}">−</button>
+        <input class="quick-amt" type="number" min="1" placeholder="1" aria-label="Damage or healing amount for ${n}" title="Enter = damage, Shift+Enter = heal">
+        <button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="heal" title="Heal (Shift+Enter)" aria-label="Heal ${n}">+</button>
+        <button type="button" class="btn btn-red btn-icon btn-sm" data-act="remove" title="Remove" aria-label="Remove ${n}">✕</button>
+      </div>
+    </div>
+    <div class="card-expanded">
+      <div class="exp-row">
+        ${field('NAME', 'name', 'wide', 'type="text" maxlength="60"')}
+        ${field('INIT MOD', 'initMod', 'narrow', 'type="number"')}
+        ${field('AC', 'ac', 'narrow', 'type="number"')}
+      </div>
+      <div class="exp-row">
+        ${field('HP', 'hp', 'narrow', 'type="number" min="0"')}
+        ${field('MAX HP', 'maxHp', 'narrow', 'type="number" min="1"')}
+        ${field('TEMP HP', 'tempHp', 'narrow', 'type="number" min="0"')}
+        <span style="flex:1"></span>
+        <button type="button" class="btn btn-ghost btn-sm" data-act="up" aria-label="Move ${n} up">▲</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-act="down" aria-label="Move ${n} down">▼</button>
+        ${c.type === 'enemy' ? '<button type="button" class="btn btn-ghost btn-sm" data-act="duplicate">Duplicate</button>' : ''}
+      </div>
+      <div class="exp-row ds-row">
+        <span class="exp-label">DEATH SAVES</span>
+        ${['ok','fail'].map(k => `<span class="ds-pips">${[1,2,3].map(i =>
+          `<button type="button" class="ds-pip ${k}" data-act="save" data-kind="${k}" data-n="${i}" aria-label="${k === 'ok' ? 'Success' : 'Failure'} ${i}"></button>`).join('')}</span>
+          <span class="exp-label">${k === 'ok' ? 'SUCCESS' : 'FAILURE'}</span>`).join('')}
+      </div>
+      <div class="conditions-wrap">
+        <span class="exp-label">CONDITIONS</span>
+        <div class="conditions-grid"></div>
+        <div class="timer-row"></div>
+      </div>
+      <div>
+        <span class="exp-label">DM NOTES (NOT SHOWN TO PLAYERS)</span>
+        <textarea class="notes-input" data-field="notes" aria-label="DM notes" placeholder="Secret notes…"></textarea>
+      </div>
+      <div class="player-notes-slot"></div>
+      ${c.bestiaryId ? `
+        <div class="sb-toggle-row"><button type="button" class="btn btn-ghost btn-sm" data-act="statblock"></button></div>
+        <div class="sb-panel"></div>` : ''}
+    </div>
+  `;
+  return card;
+}
+
+function updateCard(card, c, idx) {
+  const q = sel => card.querySelector(sel);
+  const inCombat = mode === 'combat';
+  const isActive = inCombat && idx === state.activeIndex;
+  const flags = { 'is-active': isActive, 'is-dead': c.dead, expanded: expandedIds.has(c.id),
+    'is-hidden': c.hidden, 'is-selected': selectedIds.has(c.id), dragging: dragSrc === c.id };
+  card.className = `combatant-card is-${c.type} ` + Object.keys(flags).filter(k => flags[k]).join(' ');
+
+  q('.sel-box').checked = selectedIds.has(c.id);
+  q('.active-arrow').style.display = isActive ? '' : 'none';
+  q('.nm').textContent = c.name;
+  q('.hidden-badge').style.display = c.hidden ? '' : 'none';
+  q('.ac-val').textContent = c.ac;
+
+  const bar = q('.hp-bar');
+  bar.style.width = Math.max(0, Math.min(100, (c.hp / c.maxHp) * 100)) + '%';
+  bar.style.background = hpColor(c.hp, c.maxHp);
+  setHTML(q('.hp-text'), `${c.hp}/${c.maxHp}${c.tempHp ? ` <span class="temp-hp" title="Temporary HP">+${c.tempHp}</span>` : ''}`);
+
+  const dying = c.type === 'pc' && c.hp === 0;
+  setHTML(q('.cond-chips'),
+    (dying ? `<span class="cond-chip is-saves">Death saves ✓${c.deathSaves.ok} ✗${c.deathSaves.fail}</span>` : '')
+    + c.conditions.map(cond => `<span class="cond-chip">${escapeHtml(cond)}${c.condTimers[cond] ? ' · ' + c.condTimers[cond] : ''}</span>`).join(''));
+
+  const react = q('.react-btn');
+  react.style.display = inCombat ? '' : 'none';
+  react.classList.toggle('is-used', c.reactionUsed);
+  react.setAttribute('aria-pressed', String(c.reactionUsed));
+  react.title = c.reactionUsed ? 'Reaction used — returns on their turn' : 'Mark reaction used';
+  const reveal = q('.reveal-btn');
+  if (reveal) {
+    reveal.classList.toggle('is-visible', !c.hidden);
+    reveal.textContent = c.hidden ? '👁 Reveal' : '🙈 Hide';
+  }
+
+  card.querySelectorAll('[data-field]').forEach(el => setValue(el, c[el.dataset.field]));
+  if (!expandedIds.has(c.id)) return;   // the rest is only visible expanded
+
+  q('.ds-row').style.display = dying ? '' : 'none';
+  card.querySelectorAll('.ds-pip').forEach(p => p.classList.toggle('on', c.deathSaves[p.dataset.kind] >= +p.dataset.n));
+
+  // Include conditions that are on this combatant but in neither list
+  // (e.g. "Surprised" from a staged encounter) so they can be removed.
+  const extra = c.conditions.filter(x => !STD_CONDITIONS.includes(x) && !state.customConditions.includes(x));
+  const pill = (cond, onCls) =>
+    `<button type="button" class="cond-pill" data-act="cond" data-on="${onCls}" data-cond="${escapeHtml(cond)}">${escapeHtml(cond)}</button>`;
+  setHTML(q('.conditions-grid'), STD_CONDITIONS.map(x => pill(x, 'active')).join('')
+    + state.customConditions.concat(extra).map(x => pill(x, 'custom-active')).join(''));
+  card.querySelectorAll('.cond-pill').forEach(p => {
+    const on = c.conditions.includes(p.dataset.cond);
+    p.classList.toggle(p.dataset.on, on);
+    p.setAttribute('aria-pressed', String(on));
+  });
+  setHTML(q('.timer-row'), c.conditions.map(cond =>
+    `<label title="Ends after this many of their own turns. Blank = until removed.">${escapeHtml(cond)}
+      <input class="exp-input" type="number" min="1" placeholder="∞" data-timer="${escapeHtml(cond)}"> turns</label>`).join(''));
+  card.querySelectorAll('[data-timer]').forEach(el => setValue(el, c.condTimers[el.dataset.timer] || ''));
+
+  setHTML(q('.player-notes-slot'), playerNotesHTML(c));
+
+  if (c.bestiaryId) {
+    const open = statblockOpenIds.has(c.id);
+    q('[data-act="statblock"]').textContent = open ? '▾ Hide stat block' : '📖 View stat block';
+    const panel = q('.sb-panel');
+    panel.classList.toggle('show', open);
+    if (open) {
+      const m = findCombatantStatblock(c);
+      setHTML(panel, m ? statblockHTML(m)
+        : _BP.loading ? '<div class="sb-loading">Loading bestiary…</div>'
+        : !_BP.loaded ? '<div class="sb-empty">Could not load the bestiary. Close and reopen this to retry.</div>'
+        : `<div class="sb-empty">Stat block not found in bestiary (id <code>${bpEsc(c.bestiaryId)}</code>). It may have been removed.</div>`);
+    }
+  }
+}
+
+function playerNotesHTML(c) {
+  const notes = Array.isArray(c.playerNotes) ? c.playerNotes : [];
+  if (!notes.length) return '';
+  const lines = notes.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map(n => {
+    const vis = n.visibility === 'private' ? 'private' : 'party';
+    return `
+      <div class="pn-item">
+        <span class="pn-body">"${escapeHtml(n.body || '')}"</span>
+        <span class="pn-meta">— ${escapeHtml(n.authorName || '?')}</span>
+        <span class="pn-meta pn-vis ${vis}">${vis}</span>
+        <span class="pn-meta">${relTimeDM(n.createdAt)}</span>
+      </div>`;
+  }).join('');
+  return `<div class="player-notes-section"><div class="pn-header">📝 Player notes (${notes.length})</div>${lines}</div>`;
+}
+
+// ── Card events ──
+function idFrom(e) {
+  const card = e.target.closest('.combatant-card');
+  const c = card && byId(card.dataset.id);
+  return c ? c.id : null;
+}
+listEl.addEventListener('click', e => {
+  const id = idFrom(e);
+  if (id === null) return;
+  const btn = e.target.closest('[data-act]');
+  if (!btn) {
+    if (e.target.closest('.card-main') && !e.target.closest('input, .drag-handle, .card-actions')) toggleExpand(id);
+    return;
+  }
+  switch (btn.dataset.act) {
+    case 'select':    if (btn.checked) selectedIds.add(id); else selectedIds.delete(id); render(); break;
+    case 'reaction':  toggleReaction(id); break;
+    case 'reveal':    toggleVisibility(id); break;
+    case 'dmg':       quickHp(id, 'dmg'); break;
+    case 'heal':      quickHp(id, 'heal'); break;
+    case 'remove':    removeCombatant(id); break;
+    case 'duplicate': duplicateCombatant(id); break;
+    case 'up':        moveCombatant(id, -1); break;
+    case 'down':      moveCombatant(id, 1); break;
+    case 'save':      setDeathSave(id, btn.dataset.kind, +btn.dataset.n); break;
+    case 'cond':      toggleCondition(id, btn.dataset.cond); break;
+    case 'statblock': toggleStatblock(id); break;
+  }
+});
+listEl.addEventListener('change', e => {
+  const id = idFrom(e);
+  if (id === null) return;
+  committedEl = e.target;
+  if (e.target.dataset.field) setField(id, e.target.dataset.field, e.target.value);
+  else if (e.target.dataset.timer) setConditionTimer(id, e.target.dataset.timer, e.target.value);
+  committedEl = null;
+});
+listEl.addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  if (e.target.classList.contains('quick-amt')) {
+    e.preventDefault();
+    quickHp(idFrom(e), e.shiftKey ? 'heal' : 'dmg');
+  } else if (e.target.classList.contains('init-input')) {
+    // Enter walks down the column, for reading initiatives off the table.
+    e.preventDefault();
+    const all = [...listEl.querySelectorAll('.init-input')];
+    const next = all[all.indexOf(e.target) + 1];
+    if (next) { next.focus(); next.select(); } else e.target.blur();
+  }
+});
+document.getElementById('custom-list').addEventListener('click', e => {
+  const b = e.target.closest('[data-cond]');
+  if (b) removeCustomCondition(b.dataset.cond);
+});
+
+// Cards are draggable only while the handle is held, so text inside their
+// inputs can still be selected with the mouse.
+listEl.addEventListener('mousedown', e => {
+  const card = e.target.closest('.combatant-card');
+  if (card) card.draggable = !!e.target.closest('.drag-handle');
+});
+const clearDragOver = () => listEl.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+listEl.addEventListener('dragstart', e => {
+  dragSrc = idFrom(e);
+  e.dataTransfer.effectAllowed = 'move';
+  e.target.closest('.combatant-card')?.classList.add('dragging');
+});
+listEl.addEventListener('dragover', e => {
+  const card = e.target.closest('.combatant-card');
+  if (dragSrc === null || !card) return;
+  e.preventDefault();
+  if (!card.classList.contains('drag-over')) { clearDragOver(); card.classList.add('drag-over'); }
+});
+listEl.addEventListener('drop', e => {
+  e.preventDefault();
+  const src = dragSrc, dst = idFrom(e);
+  dragSrc = null;
+  clearDragOver();
+  const from = state.combatants.findIndex(c => c.id === src), to = state.combatants.findIndex(c => c.id === dst);
+  if (from >= 0 && to >= 0 && from !== to) reorder(from, to);
+});
+listEl.addEventListener('dragend', () => { dragSrc = null; clearDragOver(); render(); });
+
+// ── Keyboard shortcuts ──
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input, textarea, select, [contenteditable]')) return;
+  if (document.querySelector('.modal-backdrop:not(.hidden), .modal-overlay.is-visible')) return;
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (k === 'n') nextTurn();
+  else if (k === 'p') prevTurn();
+  else if (k === 'a') { e.preventDefault(); document.getElementById('add-name').focus(); }
+});
 
 // ═══════════════════════════════════════════════════════
 //  SYNC
@@ -2250,62 +2860,69 @@ function setSyncStatus(type, msg) {
     if (el) { el.className=`sync-status ${type}`; el.textContent=msg; }
   });
 }
-async function pushState() {
+
+// One write in flight at a time (so an older state can't land last), failed
+// writes retry with backoff, and an unchanged player view isn't re-sent.
+let pushInFlight = false, pushAgain = false, lastPushedBody = null, retryDelay = 3000;
+
+function pushState() {
+  unsynced = true;
+  saveSession();
+  queueDraftSave();
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(async () => {
-    setSyncStatus('ing','⟳ Syncing…');
-    const visibleCombatants = state.combatants.filter(c => !c.hidden);
-    const activeCombatant   = state.combatants[state.activeIndex];
-    const visibleActiveIndex = activeCombatant
-      ? visibleCombatants.findIndex(c => c.id === activeCombatant.id)
-      : 0;
-
-    const playerState = {
-      mode,
-      round: state.round,
-      activeIndex: Math.max(0, visibleActiveIndex),
-      combatants: visibleCombatants.map(c => ({
-        id: c.id, name: c.name, type: c.type,
-        init: c.init,
-        ac: c.type === 'pc' ? c.ac : null,
-        hpPct: Math.round((c.hp/c.maxHp)*100),
-        hp:    c.type==='pc' ? c.hp    : null,
-        maxHp: c.type==='pc' ? c.maxHp : null,
-        conditions: c.conditions, dead: c.dead
-      }))
-    };
-    // Stamp encounter association when a staged encounter is active.
-    if (window.encounterId) {
-      playerState.encounterId      = window.encounterId;
-      playerState.encounterStagedAt = window.encounterStagedAt;
-    }
-
-    // Build the draft snapshot if there's an active combat. Drafts are
-    // saved in parallel with the player state; a failure here does not
-    // affect the main sync indicator.
-    let draftPromise = Promise.resolve(true);
-    if (currentDraftId) {
-      const prev = allDrafts.find(d => d.id === currentDraftId);
-      const draft = currentDraftSnapshot(prev);
-      upsertDraft(draft);
-      draftPromise = saveDrafts();
-    }
-
-    try {
-      const res = await fetch(WORKER_URL, {
-        method:'POST', headers: Auth.dmHeaders(),
-        body: JSON.stringify({ type:'initiative_state', payload: playerState })
-      });
-      if (res.status === 401) {
-        Auth.logout();
-        window.location.replace('home.html?notice=' + encodeURIComponent('Your DM session expired — sign in again.'));
-        return;
-      }
-      await draftPromise;
-      setSyncStatus(res.ok?'ok':'fail', res.ok?'✦ Synced':'⚠ Sync failed');
-    } catch { setSyncStatus('fail','⚠ Offline'); }
-  }, 600);
+  syncTimer = setTimeout(flushState, 600);
 }
+function forceSync() { lastPushedBody = null; clearTimeout(syncTimer); flushState(); }
+
+function playerStateBody() {
+  const payload = Core.playerView(state, mode);
+  // Encounter association, for the DM only (the worker strips it).
+  if (window.encounterId) {
+    payload.encounterId       = window.encounterId;
+    payload.encounterStagedAt = window.encounterStagedAt;
+  }
+  return JSON.stringify({ type: 'initiative_state', payload });
+}
+
+async function flushState() {
+  if (pushInFlight) { pushAgain = true; return; }
+  const body = playerStateBody();
+  const markSynced = () => { unsynced = false; saveSession(); setSyncStatus('ok', '✦ Synced'); };
+  if (body === lastPushedBody) { markSynced(); return; }
+  pushInFlight = true;
+  setSyncStatus('ing','⟳ Syncing…');
+  let status = 0;
+  try {
+    status = (await fetch(WORKER_URL, { method:'POST', headers: Auth.dmHeaders(), body })).status;
+  } catch {}
+  pushInFlight = false;
+  if (status === 401) { sessionExpired(); return; }
+  if (status >= 200 && status < 300) {
+    lastPushedBody = body;
+    retryDelay = 3000;
+    if (pushAgain) { pushAgain = false; flushState(); }
+    else markSynced();
+    return;
+  }
+  pushAgain = false;
+  setSyncStatus('fail', status ? '⚠ Sync failed — retrying' : '⚠ Offline — retrying');
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(flushState, retryDelay);
+  retryDelay = Math.min(30000, retryDelay * 2);
+}
+
+function sessionExpired() {
+  saveSession();   // the combat itself resumes after signing back in
+  Auth.logout();
+  window.location.replace('home.html?notice=' + encodeURIComponent('Your DM session expired — sign in again.'));
+}
+
+// Leaving the page inside the debounce window: send the last change anyway.
+window.addEventListener('pagehide', () => {
+  saveSession();
+  if (!unsynced || Auth.getRole() !== 'dm') return;
+  try { fetch(WORKER_URL, { method:'POST', headers: Auth.dmHeaders(), body: playerStateBody(), keepalive: true }).catch(() => {}); } catch {}
+});
 
 // ═══════════════════════════════════════════════════════
 //  PLAYER NOTES POLL (read-only)
@@ -2320,41 +2937,26 @@ async function pushState() {
 const NOTES_POLL_MS = 3000;
 
 async function pollPlayerNotes() {
-  try {
-    const res = await fetch(WORKER_URL + '?type=initiative_state', {
-      cache: 'no-store',
-      headers: Auth.dmHeaders(),
-    });
-    if (res.ok) {
-      const kv = await res.json();
-      const kvCombatants = Array.isArray(kv.combatants) ? kv.combatants : [];
+  // Players can only write notes during combat, and nobody reads them on a
+  // hidden tab.
+  if (mode === 'combat' && !document.hidden) {
+    try {
+      const kv = await API.dmGet('initiative_state');
       const notesById = new Map();
-      kvCombatants.forEach(c => {
-        if (c && c.id != null) notesById.set(c.id, Array.isArray(c.playerNotes) ? c.playerNotes : []);
+      (Array.isArray(kv.combatants) ? kv.combatants : []).forEach(c => {
+        if (c && c.id != null) notesById.set(String(c.id), Array.isArray(c.playerNotes) ? c.playerNotes : []);
       });
+      const sig = notes => (notes || []).map(n => n.id).join();
       let changed = false;
       state.combatants.forEach(c => {
-        if (notesById.has(c.id)) {
-          const incoming = notesById.get(c.id);
-          const prev = Array.isArray(c.playerNotes) ? c.playerNotes : [];
-          // Cheap change detection: compare length + ids of the newest
-          // entries. Avoids re-rendering when nothing changed.
-          const changedHere = prev.length !== incoming.length
-            || prev.some((n, i) => !incoming[i] || incoming[i].id !== n.id);
-          if (changedHere) {
-            c.playerNotes = incoming;
-            changed = true;
-          }
-        }
+        const incoming = notesById.get(String(c.id));
+        if (incoming && sig(incoming) !== sig(c.playerNotes)) { c.playerNotes = incoming; changed = true; }
       });
-      if (changed) render();
-    }
-  } catch { /* silent — next tick retries */ }
+      if (changed) { saveSession(); render(); }
+    } catch { /* silent — next tick retries */ }
+  }
   setTimeout(pollPlayerNotes, NOTES_POLL_MS);
 }
-
-// Kick off polling on page load. Wrapped in setTimeout so it doesn't
-// run before the DM's initial state is loaded from localStorage.
 setTimeout(pollPlayerNotes, 500);
 
 // ═══════════════════════════════════════════════════════
@@ -2362,24 +2964,36 @@ setTimeout(pollPlayerNotes, 500);
 // ═══════════════════════════════════════════════════════
 // opts.fromDraft (default false) — when true, the caller has already
 // swapped combatLog to a recovered draft's data and bound exportingDraftId
-// itself. In that case we MUST NOT snapshot the lobby's live combatants
-// into combatLog (it would pollute the recovered draft's data) and we
-// MUST NOT override exportingDraftId.
+// itself, so the live board must not be snapshotted into it.
+// exportEncounterId is the staged encounter THIS export will complete —
+// the recovered draft's own one, never whatever is on the board now.
+let exportEncounterId = null;
+let lastExportKey = null;
 function openExport(opts) {
   opts = opts || {};
   if (!opts.fromDraft) {
     state.combatants.forEach(snapshotCombatant);
     // Bind the modal to whichever draft is active (the live combat's).
-    // After endCombat the id is still set (intentional), so this still works
-    // when invoked via openExportFromCarryover().
     exportingDraftId = currentDraftId;
   }
-  const today = new Date();
-  document.getElementById('exp-date').value = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+  exportEncounterId = opts.fromDraft ? opts.encounterId : (window.encounterId || null);
+  // Keep what was typed when reopening the same combat; start clean for a
+  // different one, or it inherits the last fight's title and summary.
+  const key = exportingDraftId || 'live';
+  if (key !== lastExportKey) {
+    lastExportKey = key;
+    ['exp-location','exp-summary'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('exp-title').value = opts.title || '';
+    document.getElementById('exp-outcome').selectedIndex = 0;
+  }
+  document.getElementById('exp-date').value = localDate();
   // Reset the chronicle section each time the modal opens.
   document.getElementById('exp-to-chronicle').checked = false;
   document.getElementById('exp-chronicle-body').style.display = 'none';
-  document.getElementById('exp-chronicle-btn').style.display  = 'none';
+  const btn = document.getElementById('exp-chronicle-btn');
+  btn.style.display = 'none';
+  btn.disabled = false;
+  btn.textContent = 'Add to Chronicle';
   document.getElementById('loot-rows').innerHTML = '';
   document.getElementById('exp-new-session-title').value = '';
   document.getElementById('exp-new-session-date').value = '';
@@ -2387,51 +3001,43 @@ function openExport(opts) {
   document.getElementById('export-modal').classList.remove('hidden');
   // Pre-fill from staged encounter (Task 4.7).
   _stagedEncCache = null;
-  if (window.encounterId) {
-    _fetchAndPreFillEncounter(window.encounterId);
-  }
+  if (exportEncounterId) _fetchAndPreFillEncounter(exportEncounterId);
+}
+
+// Today as YYYY-MM-DD in local time (toISOString is UTC: tomorrow, by evening).
+function localDate() { return formatDraftDate(nowIso()); }
+
+// The full encounters array. Throws unless the server really returned one:
+// writers map over this and post it back, so a failed read must stop them.
+async function fetchEncounters() {
+  const arr = await API.dmGet('encounters');
+  if (!Array.isArray(arr)) throw new Error('unexpected encounters response');
+  return arr.map(EncounterSchema.migrateInMemory);
+}
+async function patchEncounter(encId, patch) {
+  const all = await fetchEncounters();
+  const { ok, status } = await API.dmPost('encounters', all.map(e => e.id === encId ? { ...e, ...patch } : e));
+  if (!ok) throw new Error('HTTP ' + status);
 }
 
 // Fetch the staged encounter from KV and pre-fill the export modal fields.
-// Runs async after the modal is already open; fields are applied as they resolve.
-// Loot pre-fill is deferred to toggleChronicleSection so loot rows are reset
-// first (openExport clears #loot-rows before we fetch).
+// Runs async after the modal is already open; fields are applied as they
+// resolve. Loot pre-fill is deferred to toggleChronicleSection. Location is
+// deliberately not filled: the encounter only stores a machine id.
 async function _fetchAndPreFillEncounter(encId) {
   try {
-    const headers = Auth.dmHeaders();
-    const arr = await fetch(WORKER_URL + '?type=encounters', { headers, cache: 'no-store' }).then(r => r.json());
-    const enc = (Array.isArray(arr) ? arr : []).map(EncounterSchema.migrateInMemory).find(e => e.id === encId);
-    if (!enc) return;
+    const enc = (await fetchEncounters()).find(e => e.id === encId);
+    if (!enc || exportEncounterId !== encId) return;   // closed, or reopened for another combat
     _stagedEncCache = enc;
-
-    // Title — only set if still empty (DM may have typed something already).
     const titleEl = document.getElementById('exp-title');
-    if (titleEl && !titleEl.value && enc.name) {
+    if (!titleEl.value && enc.name) {
       titleEl.value = enc.name;
       updatePreview();
     }
-
-    // Location: encounter.locationRef stores a machine id, not a human name.
-    // The export modal's location field is free-text; pre-filling with the
-    // raw id would write a slug like "loc_..." into the Chronicle entry.
-    // Better to let the DM type the name. The encounter still tracks the
-    // canonical locationRef in The Anvil for filtering/binding purposes.
-
-    // Session binding — populateSessionSelect() will apply this once the
-    // chronicle section is opened and chronicleAll is loaded.
-    // If the session select is already populated (chronicleAll was loaded from
-    // a prior open), apply immediately.
     if (enc.sessionId) {
       const sel = document.getElementById('exp-session-select');
-      if (sel && sel.options.length > 1) {
-        // Check whether the session id is actually in the select.
-        const opt = Array.from(sel.options).find(o => o.value === enc.sessionId);
-        if (opt) { sel.value = enc.sessionId; onSessionSelectChange(); }
-      }
+      if (Array.from(sel.options).some(o => o.value === enc.sessionId)) { sel.value = enc.sessionId; onSessionSelectChange(); }
     }
-
-    // NPC participation: export modal has no NPC field — skip.
-    console.debug('Encounter pre-fill applied:', enc.name, '— no NPC field in export modal, skipping NPC pre-fill');
   } catch (err) {
     console.warn('Encounter pre-fill failed:', err);
     // Don't block the export — modal is already open.
@@ -2445,9 +3051,9 @@ function closeExport() {
     savedCombatLog = null;
   }
   exportingDraftId = null;
+  exportEncounterId = null;
   if (exportCalledFromCarryover) { exportCalledFromCarryover = false; openCarryover(); }
 }
-
 function buildMarkdown() {
   const title    = document.getElementById('exp-title').value.trim()    || 'Combat';
   const date     = document.getElementById('exp-date').value.trim()     || '—';
@@ -2462,7 +3068,9 @@ function buildMarkdown() {
   const pcKilled    = pcs.filter(e=>e.endHp<=0).map(e=>e.name);
   const enemyKilled = enemies.filter(e=>e.endHp<=0).map(e=>e.name);
 
-  let md = `---\ntags: [combat-log]\ndate: ${date}\nsession: "${session}"\nlocation: "${location}"\noutcome: ${outcome}\nrounds: ${rounds}\npcs_downed: [${pcKilled.map(n=>`"${n}"`).join(', ')}]\nenemies_defeated: [${enemyKilled.map(n=>`"${n}"`).join(', ')}]\n---\n\n`;
+  const y = v => String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const cell = v => String(v).replace(/\|/g, '\\|');
+  let md = `---\ntags: [combat-log]\ndate: ${date}\nsession: "${y(session)}"\nlocation: "${y(location)}"\noutcome: ${outcome}\nrounds: ${rounds}\npcs_downed: [${pcKilled.map(n=>`"${y(n)}"`).join(', ')}]\nenemies_defeated: [${enemyKilled.map(n=>`"${y(n)}"`).join(', ')}]\n---\n\n`;
   md += `# ⚔ ${title}\n\n`;
   md += `> [!summary] Combat Summary\n> **Date:** ${date}  \n> **Session:** ${session}  \n> **Location:** ${location}  \n> **Outcome:** ${outcome}  \n> **Rounds:** ${rounds}  \n`;
   if (pcKilled.length > 0)    md += `> **PCs Downed:** ${pcKilled.join(', ')}  \n`;
@@ -2475,7 +3083,7 @@ function buildMarkdown() {
     pcs.forEach(e => {
       const lost=Math.max(0,e.startHp-e.endHp), conds=[...e.conditionsApplied].join(', ')||'—';
       const status=e.endHp<=0?'💀 Downed':e.endHp<e.maxHp*0.5?'🩸 Wounded':'✅ OK';
-      md += `| ${e.name} | ${e.startHp} | ${e.endHp} | ${e.maxHp} | ${lost} | ${conds} | ${status} |\n`;
+      md += `| ${cell(e.name)} | ${e.startHp} | ${e.endHp} | ${e.maxHp} | ${lost} | ${conds} | ${status} |\n`;
     });
     md += `\n`;
   }
@@ -2484,7 +3092,7 @@ function buildMarkdown() {
     enemies.forEach(e => {
       const lost=Math.max(0,e.startHp-e.endHp), conds=[...e.conditionsApplied].join(', ')||'—';
       const status=e.endHp<=0?'💀 Defeated':e.endHp<e.maxHp*0.5?'🩸 Wounded':'🟢 Survived';
-      md += `| ${e.name} | ${e.startHp} | ${e.endHp} | ${e.maxHp} | ${lost} | ${conds} | ${status} |\n`;
+      md += `| ${cell(e.name)} | ${e.startHp} | ${e.endHp} | ${e.maxHp} | ${lost} | ${conds} | ${status} |\n`;
     });
     md += `\n`;
   }
@@ -2506,36 +3114,27 @@ function downloadLog() {
   const filename = `${date}-${title.replace(/[^a-z0-9]/gi,'-').toLowerCase()}.md`;
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([md],{type:'text/markdown'})), download: filename });
   a.click(); URL.revokeObjectURL(a.href);
+  // Download-only path: no Chronicle write happened, so the staged
+  // encounter is not resolved automatically.
+  const staged = exportEncounterId;
   closeExport();
-  // Download-only path: no Chronicle write happened, so no automatic
-  // resolution. Clear the staging pointer so the next combat doesn't
-  // inherit it, and prompt the DM to mark it complete manually.
-  if (window.encounterId) {
-    showExportToast('Combat downloaded — mark the encounter complete in The Anvil.');
-    window.encounterId = null;
-    window.encounterStagedAt = null;
-    _stagedEncCache = null;
-  }
+  if (staged) UI.toast('Combat downloaded — mark the encounter complete in The Anvil.');
 }
 
 // ═══════════════════════════════════════════════════════
 //  SEND COMBAT + LOOT TO THE CHRONICLE (timeline)
 // ═══════════════════════════════════════════════════════
-let chronicleAll = [];   // full timeline (DM view), loaded lazily when export opens
-let _stagedEncCache = null; // cached encounter data for the currently-staged encounter
+let chronicleAll = [];   // timeline as last read, for the session dropdown only
+let _stagedEncCache = null; // cached encounter data for the encounter being exported
 
 async function loadChronicle() {
   try {
-    const r = await fetch(WORKER_URL + '?type=timeline_dm', { cache:'no-store', headers: Auth.dmHeaders() });
-    if (r.status === 401) {
-      Auth.logout();
-      window.location.replace('home.html?notice=' + encodeURIComponent('Your DM session expired — sign in again.'));
-      return;
-    }
-    if (!r.ok) return;
-    const arr = await r.json();
-    if (Array.isArray(arr)) chronicleAll = arr;
-  } catch {}
+    chronicleAll = await API.dmGet('timeline_dm');
+    if (!Array.isArray(chronicleAll)) chronicleAll = [];
+  } catch (e) {
+    if (e.status === 401) { sessionExpired(); return; }
+    UI.toast('Could not load your sessions from the Chronicle.', 'error');
+  }
   populateSessionSelect();
 }
 
@@ -2559,7 +3158,7 @@ function toggleChronicleSection() {
   const on = document.getElementById('exp-to-chronicle').checked;
   document.getElementById('exp-chronicle-body').style.display = on ? '' : 'none';
   document.getElementById('exp-chronicle-btn').style.display  = on ? '' : 'none';
-  if (on && chronicleAll.length === 0) loadChronicle();
+  if (on) loadChronicle();   // always fresh — sessions may have been added since
   if (on) {
     // default the new-session title to the combat title
     const t = document.getElementById('exp-new-session-title');
@@ -2652,67 +3251,61 @@ async function exportToChronicle() {
   const combat = buildCombatObject();
   const loot   = collectLoot();
   const sel    = document.getElementById('exp-session-select').value;
-  let timelineEntryId = null; // captured for encounter resolution (Task 4.8)
+  const btn    = document.getElementById('exp-chronicle-btn');
+  btn.disabled = true; btn.textContent = '…';
+  const fail = msg => { btn.disabled = false; btn.textContent = 'Add to Chronicle'; UI.toast(msg, 'error'); };
 
+  // Re-read the timeline now and change only our one entry in it, so edits
+  // made in the Chronicle Workshop meanwhile survive. If the read fails,
+  // stop: posting without it would erase the timeline.
+  let timeline;
+  try {
+    timeline = await API.dmGet('timeline_dm');
+    if (!Array.isArray(timeline)) throw new Error('unexpected timeline response');
+  } catch (e) {
+    if (e.status === 401) { sessionExpired(); return; }
+    fail('Could not reach the Chronicle. Nothing was saved — try again.');
+    return;
+  }
+
+  let entryId = sel;
   if (sel === '__new__') {
-    const newId       = 'tl_' + Date.now() + Math.floor(Math.random()*1000);
-    timelineEntryId   = newId;
-    const title      = document.getElementById('exp-new-session-title').value.trim() || combat.title;
-    const dateInGame = document.getElementById('exp-new-session-date').value.trim();
-    chronicleAll.push({
-      id: newId,
-      title, kind: 'session',
-      dateInGame, dateSort: '', dateReal: new Date().toISOString().slice(0,10),
+    entryId = 'tl_' + Date.now() + Math.floor(Math.random()*1000);
+    timeline = timeline.concat([{
+      id: entryId,
+      title: document.getElementById('exp-new-session-title').value.trim() || combat.title,
+      kind: 'session',
+      dateInGame: document.getElementById('exp-new-session-date').value.trim(),
+      dateSort: '', dateReal: localDate(),
       body: combat.summary || '',
-      locationIds: [], characterIds: [], npcIds: [], visibleTo: [],
+      locationIds: [], npcIds: [], visibleTo: [],
+      characterIds: state.combatants.map(c => c.characterId).filter(Boolean),
       dmNotes: '',
       combats: [combat], loot
-    });
+    }]);
   } else {
-    timelineEntryId = sel;
-    const entry = chronicleAll.find(e => e.id === sel);
-    if (!entry) { alert('That session is gone — reopen the export to refresh.'); return; }
-    entry.combats = Array.isArray(entry.combats) ? entry.combats : [];
-    entry.loot    = Array.isArray(entry.loot)    ? entry.loot    : [];
-    entry.combats.push(combat);
-    entry.loot = entry.loot.concat(loot);
+    if (!timeline.some(e => String(e.id) === sel)) { fail('That session no longer exists — pick another.'); loadChronicle(); return; }
+    timeline = timeline.map(e => String(e.id) !== sel ? e : {
+      ...e, combats: (e.combats || []).concat([combat]), loot: (e.loot || []).concat(loot) });
   }
 
-  const btn = document.getElementById('exp-chronicle-btn');
-  btn.disabled = true; btn.textContent = '…';
-  try {
-    // Merge-before-write: chronicleAll may be minutes old — re-fetch and
-    // merge by id so this export can't clobber Chronicle Workshop edits
-    // made since the export modal opened.
-    const { ok, status, merged } = await API.dmPostMerged('timeline', 'timeline_dm', chronicleAll);
-    if (status === 401) {
-      Auth.logout();
-      window.location.replace('home.html?notice=' + encodeURIComponent('Your DM session expired — sign in again.'));
-      return;
-    }
-    if (!ok) throw new Error('HTTP ' + status);
-    chronicleAll = merged;
-    // Chronicle write succeeded — drop the bound draft (best-effort).
-    if (exportingDraftId) {
-      removeDraft(exportingDraftId);
-      // If we just exported the live combat, clear currentDraftId so the
-      // next pushState doesn't re-create the draft we just removed.
-      if (exportingDraftId === currentDraftId) currentDraftId = null;
-      await saveDrafts();
-      // Refresh the banner in case the user exported a recovered draft.
-      renderDraftBanner();
-    }
-    // Resolve the staged encounter to 'completed' (Task 4.8).
-    if (window.encounterId) {
-      await resolveEncounterAfterExport(window.encounterId, timelineEntryId);
-    }
-    setSyncStatus('ok', '✦ Added to Chronicle');
-    setTimeout(() => setSyncStatus('', ''), 3000);
-    closeExport();
-  } catch (e) {
-    btn.disabled = false; btn.textContent = 'Add to Chronicle';
-    alert('Could not reach the Chronicle. Try again.');
+  const { ok, status } = await API.dmPost('timeline', timeline);
+  if (status === 401) { sessionExpired(); return; }
+  if (!ok) { fail('Could not save to the Chronicle. Try again.'); return; }
+
+  // Chronicle write succeeded — drop the bound draft (best-effort). If it was
+  // the live combat, clear currentDraftId so autosave doesn't re-create it.
+  if (exportingDraftId) {
+    removeDraft(exportingDraftId);
+    if (exportingDraftId === currentDraftId) { currentDraftId = null; saveSession(); }
+    await saveDrafts();
+    renderDraftBanner();
   }
+  // Resolve the staged encounter to 'completed' (Task 4.8).
+  if (exportEncounterId) await resolveEncounterAfterExport(exportEncounterId, entryId);
+  lastExportKey = null;
+  UI.toast('Added to the Chronicle', 'success');
+  closeExport();
 }
 
 // Map the export modal's outcome dropdown value to an EncounterSchema OUTCOME.
@@ -2732,32 +3325,15 @@ function _modalOutcomeToSchemaOutcome(modalValue) {
 // Write encounter status='completed' to KV after a successful timeline write.
 // Best-effort: shows a toast on failure rather than blocking the export.
 async function resolveEncounterAfterExport(encId, timelineEntryId) {
-  const outcomeEl = document.getElementById('exp-outcome');
-  const outcome = _modalOutcomeToSchemaOutcome(outcomeEl ? outcomeEl.value : null);
-  const headers = Auth.dmHeaders();
   try {
-    const getRes = await fetch(WORKER_URL + '?type=encounters', { headers, cache: 'no-store' });
-    if (!getRes.ok) throw new Error('HTTP ' + getRes.status);
-    const arr = await getRes.json();
-    const merged = (Array.isArray(arr) ? arr : []).map(EncounterSchema.migrateInMemory).map(e =>
-      e.id === encId ? {
-        ...e,
-        status: 'completed',
-        resolvedAt: new Date().toISOString(),
-        resolvedInTimelineId: timelineEntryId,
-        lastOutcome: outcome,
-      } : e
-    );
-    const res = await fetch(WORKER_URL, {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: 'encounters', payload: merged }),
+    await patchEncounter(encId, {
+      status: 'completed',
+      resolvedAt: new Date().toISOString(),
+      resolvedInTimelineId: timelineEntryId,
+      lastOutcome: _modalOutcomeToSchemaOutcome(document.getElementById('exp-outcome').value),
     });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
     // Clear the encounter context so a re-export doesn't re-resolve.
-    window.encounterId = null;
-    window.encounterStagedAt = null;
-    _stagedEncCache = null;
+    if (window.encounterId === encId) { window.encounterId = null; window.encounterStagedAt = null; saveSession(); }
   } catch (e) {
     console.warn('Encounter resolution write failed:', e);
     showExportToast('Encounter status didn\'t update — refresh the builder and mark complete manually.');
@@ -2781,27 +3357,30 @@ function showExportToast(msg) {
 // ═══════════════════════════════════════════════════════
 async function init() {
   state.customConditions = loadCustomConds();
-  const pcs = loadPCs();
-  if (pcs.length > 0) { state.combatants = pcs; _id = Math.max(...pcs.map(c=>c.id), 0); }
+  const saved = loadSession();
+  if (saved) applySession(saved);
+  else { state.combatants = loadPCs(); bumpUid(); }
   updateModeUI();
   render();
-  pushState();
-  // PC is default type — hide the hidden checkbox
-  document.getElementById('add-hidden').closest('label').style.display = 'none';
+  checkWaveReminders();
+  // Opening the page doesn't broadcast by itself — a second device showing
+  // an empty lobby must not end the live combat for the players. Only a
+  // change this browser never managed to send goes out now.
+  if (saved && saved.unsynced) pushState();
+  if (mode === 'combat') { revealActive(); UI.toast('Combat resumed'); }
+  setAddType('pc');
   ['add-name','add-init','add-hp','add-ac'].forEach(id => {
     document.getElementById(id).addEventListener('keydown', e => { if(e.key==='Enter') addCombatant(); });
   });
 
   // Load drafts from KV, auto-promote stale in-progress drafts, render banner.
-  // Requires DM auth; if it fails (e.g., worker not redeployed), degrade silently.
-  allDrafts = await loadDrafts();
-  if (promoteStaleDrafts(allDrafts)) {
-    await saveDrafts();
+  // If it fails (e.g., worker not redeployed), degrade silently.
+  if (await mergeRemoteDrafts()) {
+    if (promoteStaleDrafts(allDrafts.filter(d => d.id !== currentDraftId))) await saveDrafts();
   }
   renderDraftBanner();
 
-  // Handle ?stage=<id> — must run after drafts are loaded so isCombatActive()
-  // sees the correct state and the bestiary is available for pick instantiation.
+  // Handle ?stage=<id> — must run after drafts are loaded.
   handleStageParam();
 }
 init();
@@ -2809,10 +3388,10 @@ init();
 // ═══════════════════════════════════════════════════════
 //  ENCOUNTER STAGING (?stage= URL param)
 // ═══════════════════════════════════════════════════════
-
-// Detect if a combat is currently in progress.
-function isCombatActive() {
-  return mode === 'combat' || state.combatants.length > 0;
+async function ensureBestiary() {
+  if (!_BP.loaded && !_BP.loading) await loadBestiary();
+  while (_BP.loading) await new Promise(r => setTimeout(r, 100));
+  return _BP.loaded;
 }
 
 async function handleStageParam() {
@@ -2820,58 +3399,75 @@ async function handleStageParam() {
   if (!id) return;
   history.replaceState(null, '', location.pathname);
 
-  const headers = Auth.dmHeaders();
-  let encs;
+  let enc;
   try {
-    encs = await fetch(WORKER_URL + '?type=encounters', { headers, cache: 'no-store' }).then(r => r.json());
+    enc = (await fetchEncounters()).find(e => e.id === id);
   } catch (e) {
-    alert('Could not load encounter: ' + e.message);
+    UI.toast('Could not load that encounter. Stage it again from The Anvil.', 'error');
     return;
   }
-  const raw = (Array.isArray(encs) ? encs : []).find(e => e.id === id);
-  if (!raw) {
-    alert('Encounter ' + id + ' not found.');
-    return;
-  }
-  const enc = EncounterSchema.migrateInMemory(raw);
+  if (!enc) { UI.toast('That encounter no longer exists.', 'error'); return; }
 
-  // Confirm only if there are enemies on the board — staging clears
-  // enemies but preserves PCs, so a lobby with only PCs needs no confirm.
+  // Confirm only if something would be lost — staging clears enemies but
+  // preserves PCs, so a lobby with only PCs needs no confirm.
   const enemyCount = state.combatants.filter(c => c.type === 'enemy').length;
-  if (enemyCount > 0) {
-    if (!confirm(enemyCount + ' enem' + (enemyCount === 1 ? 'y' : 'ies') + ' on the board. Stage "' + (enc.name || 'this encounter') + '" and replace them? (PCs stay.)')) {
-      return;
-    }
+  if (mode === 'combat' || enemyCount > 0) {
+    const what = mode === 'combat' ? 'End the current combat' : `Replace the ${enemyCount} enem${enemyCount === 1 ? 'y' : 'ies'} on the board`;
+    if (!(await UI.confirmDialog(`${what} and stage "${enc.name || 'this encounter'}"? PCs stay.`, { confirmLabel: 'Stage' }))) return;
   }
 
   // Bestiary must be loaded before we can instantiate combatants from picks.
-  if (!_BP.loaded && !_BP.loading) {
-    await loadBestiary();
-  } else if (_BP.loading) {
-    // Wait for an in-flight load to finish (unlikely but defensive).
-    await new Promise(resolve => {
-      const check = setInterval(() => { if (!_BP.loading) { clearInterval(check); resolve(); } }, 100);
-    });
+  if (!(await ensureBestiary())) {
+    UI.toast('Could not load the bestiary, so nothing was staged. Try again.', 'error');
+    return;
   }
-
+  // A combat being replaced keeps its log: it goes to the un-exported list.
+  if (mode === 'combat') {
+    state.combatants.forEach(snapshotCombatant);
+    await markDraftEnded();
+  }
+  currentDraftId = null;
   stageEncounter(enc);
 }
 
 function stageEncounter(enc) {
   // Clear ONLY enemies. PCs persist across encounters in the tracker — they
-  // hold their HP, conditions, init, and any expansion UI state. The stage
-  // confirm gates the destruction of the in-progress combat (monsters); PCs
-  // stay. Mirrors the existing clearEnemies() behavior.
+  // hold their HP, conditions, init, and any expansion UI state.
+  forget(state.combatants.filter(c => c.type === 'enemy').map(c => c.id));
   state.combatants = state.combatants.filter(c => c.type === 'pc');
   state.round = 1;
   state.activeIndex = 0;
   mode = 'lobby';
-  // Don't touch expandedIds / statblockOpenIds — entries pointing at removed
-  // monsters become orphan but harmless; clearing them would collapse PC rows
-  // the DM had open.
 
-  // Bridge to the existing bestiary add-picks code path.
-  _BP.picks = (enc.picks || []).map(p => ({
+  // Remember picks by key for later waves, with the monster's name so a
+  // reminder reads properly after a refresh (before the bestiary loads).
+  stagedPicksByKey = {};
+  (enc.picks || []).forEach(p => {
+    if (p.pickKey) stagedPicksByKey[p.pickKey] = { ...p, name: _BP.monsters.find(m => m.id === p.id)?.name || p.id };
+  });
+  stagedWaves = (enc.tactical && Array.isArray(enc.tactical.waves)) ? enc.tactical.waves.slice() : [];
+  window.encounterId = enc.id;
+  window.encounterStagedAt = new Date().toISOString();
+
+  // Spawn through the bestiary add path (which applies startingConditions).
+  _BP.picks = (enc.picks || []).map(toPick);
+  loadAllPicks();
+  applySurprise((enc.tactical && enc.tactical.surprise) || 'none');
+  clearUndo();
+  updateModeUI();
+  commit();
+
+  // Flip the encounter status to 'live' in KV (best-effort).
+  patchEncounter(enc.id, { status: 'live', lastStagedAt: new Date().toISOString() })
+    .catch(e => console.warn('Marking the encounter live failed:', e));
+
+  if (enc.tactical && enc.tactical.readAloud) showReadAloudBanner(enc.tactical.readAloud, enc.name);
+  checkWaveReminders();
+}
+
+// Encounter pick → bestiary-cart pick.
+function toPick(p) {
+  return {
     id: p.id,
     qty: (p.qty > 0 ? p.qty : 1),
     rollHp: !!p.rollHp,
@@ -2882,89 +3478,15 @@ function stageEncounter(enc) {
     pickKey: p.pickKey || null,
     startingConditions: Array.isArray(p.startingConditions) ? p.startingConditions : [],
     expanded: false
-  }));
-
-  // Spawn the combatants using the existing bestiary add path.
-  // loadAllPicks() empties _BP.picks, closes the picker modal, then
-  // calls render() + pushState(). We re-open from here if needed.
-  // Since the picker modal is not open, closeBestiaryPicker() is a no-op.
-  loadAllPicks();
-
-  // Apply staging metadata (surprise flags + starting conditions).
-  // combatants have been pushed to state.combatants by loadAllPicks().
-  applyStagingMetadata(enc);
-
-  // Record the encounter association on the window so pushState() can
-  // include it on the next write.
-  window.encounterId = enc.id;
-  window.encounterStagedAt = new Date().toISOString();
-  pushState();
-
-  // Flip the encounter status to 'live' in KV (best-effort).
-  markEncounterStatusLive(enc.id);
-
-  // Read-aloud banner (Task 4.4).
-  if (enc.tactical && enc.tactical.readAloud) {
-    showReadAloudBanner(enc.tactical.readAloud, enc.name);
-  }
-
-  // Wave reminders (Task 4.5).
-  stagedPicksByKey = {};
-  (enc.picks || []).forEach(p => { if (p.pickKey) stagedPicksByKey[p.pickKey] = p; });
-  stagedWaves = (enc.tactical && Array.isArray(enc.tactical.waves)) ? enc.tactical.waves.slice() : [];
-  checkWaveReminders();
-
-  updateModeUI();
+  };
 }
 
-function applyStagingMetadata(enc) {
-  const tactical = enc.tactical || {};
-  // Build a lookup of startingConditions by pickKey.
-  const condsByPickKey = {};
-  (enc.picks || []).forEach(p => {
-    if (p.pickKey) condsByPickKey[p.pickKey] = Array.isArray(p.startingConditions) ? p.startingConditions : [];
-  });
-
+// Surprise shows up as an ordinary, removable condition.
+function applySurprise(surprise) {
   state.combatants.forEach(c => {
-    // Apply starting conditions from the pick this combatant came from.
-    if (c.pickKey && condsByPickKey[c.pickKey] && condsByPickKey[c.pickKey].length) {
-      c.conditions = (Array.isArray(c.conditions) ? c.conditions : []).concat(condsByPickKey[c.pickKey]);
-    }
-    // Surprise: push 'Surprised' condition so it appears as a visible badge,
-    // consistent with startingConditions. (Setting c.surprised is not read anywhere.)
-    const surprise = tactical.surprise || 'none';
-    if (surprise === 'monsters' || surprise === 'both') {
-      if (c.type === 'enemy') {
-        c.conditions = c.conditions || [];
-        if (!c.conditions.includes('Surprised')) c.conditions.push('Surprised');
-      }
-    }
-    if (surprise === 'party' || surprise === 'both') {
-      if (c.type === 'pc') {
-        c.conditions = c.conditions || [];
-        if (!c.conditions.includes('Surprised')) c.conditions.push('Surprised');
-      }
-    }
+    const hit = surprise === 'both' || surprise === (c.type === 'enemy' ? 'monsters' : 'party');
+    if (hit && !c.conditions.includes('Surprised')) c.conditions.push('Surprised');
   });
-}
-
-async function markEncounterStatusLive(id) {
-  const headers = Auth.dmHeaders();
-  try {
-    const arr = await fetch(WORKER_URL + '?type=encounters', { headers, cache: 'no-store' }).then(r => r.json());
-    const merged = (Array.isArray(arr) ? arr : [])
-      .map(EncounterSchema.migrateInMemory)
-      .map(e => e.id === id
-        ? { ...e, status: 'live', lastStagedAt: new Date().toISOString() }
-        : e);
-    await fetch(WORKER_URL, {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: 'encounters', payload: merged }),
-    });
-  } catch (e) {
-    console.warn('markEncounterStatusLive failed:', e);
-  }
 }
 
 // ── Read-aloud banner ──
@@ -3020,57 +3542,52 @@ function getOrCreateWaveArea() {
 }
 
 function checkWaveReminders() {
-  // Only show reminders if waves were staged for this encounter.
-  if (!stagedWaves.length) return;
-  const root = getOrCreateWaveArea();
-  const round = state.round;
-  const due = stagedWaves.filter(w => w.round === round + 1);
-  if (!due.length) { root.innerHTML = ''; return; }
-  root.innerHTML = due.map((w, idx) => {
-    // Look up the monster name from the staged picks snapshot (stagedPicksByKey),
-    // since _BP.picks is drained by loadAllPicks() after staging.
-    const pick = stagedPicksByKey[w.pickKey];
-    const monsterName = pick
-      ? ((_BP.monsters.find(m => m.id === pick.id) || {}).name || pick.id || w.pickKey)
-      : (w.pickKey || 'Unknown');
-    const safeKey  = escapeHtml(String(w.pickKey || ''));
+  // Shown from the round before a wave is due until it is added or skipped,
+  // so clicking past the round can't lose it.
+  const due = stagedWaves.map((w, i) => ({ w, i })).filter(({ w }) => w.round <= state.round + 1);
+  if (!due.length) { const el = document.getElementById('wave-reminder-area'); if (el) el.innerHTML = ''; return; }
+  const btn = 'style="font-family:\'Cinzel\',serif;font-size:0.6rem;letter-spacing:0.08em;padding:3px 10px;' +
+    'background:none;border:1px solid var(--c-brass);border-radius:2px;color:var(--c-brass);cursor:pointer;margin-left:8px"';
+  getOrCreateWaveArea().innerHTML = due.map(({ w, i }) => {
+    const monsterName = stagedPicksByKey[w.pickKey]?.name || w.pickKey || 'Unknown';
     const safeDir  = w.fromDirection ? ' from ' + escapeHtml(w.fromDirection) : '';
-    const safeNote = w.note ? ' — ' + escapeHtml(w.note) : '';
+    const note = w.notes || w.note;
+    const safeNote = note ? ' — ' + escapeHtml(note) : '';
+    const when = w.round > state.round ? 'Wave incoming — Round ' + w.round : 'Wave due — Round ' + w.round;
     return '<div style="padding:8px 14px;background:#4a3a2a;border-left:4px solid var(--c-brass);' +
       'border-radius:var(--radius-sm);margin:6px 0;font-family:\'Crimson Text\',Georgia,serif">' +
       '<div style="font-family:\'Cinzel\',serif;font-size:0.7rem;letter-spacing:0.1em;' +
-      'color:var(--c-brass);margin-bottom:4px">Wave incoming — Round ' + (round + 1) + '</div>' +
+      'color:var(--c-brass);margin-bottom:4px">' + when + '</div>' +
       '<span style="color:var(--c-ink)">' + (w.count || 1) + ' × ' + escapeHtml(monsterName) + safeDir + safeNote + '</span> ' +
-      '<button onclick="spawnWave(\'' + safeKey + '\',' + (w.round) + ')" ' +
-      'style="font-family:\'Cinzel\',serif;font-size:0.6rem;letter-spacing:0.08em;padding:3px 10px;' +
-      'background:none;border:1px solid var(--c-brass);border-radius:2px;color:var(--c-brass);cursor:pointer;margin-left:8px">' +
-      'Add wave</button>' +
+      '<button onclick="spawnWave(' + i + ')" ' + btn + '>Add wave</button>' +
+      '<button onclick="skipWave(' + i + ')" ' + btn + '>Skip</button>' +
       '</div>';
   }).join('');
 }
 
-function spawnWave(pickKey, waveRound) {
-  // Find the wave definition.
-  const wave = stagedWaves.find(w => w.pickKey === pickKey && w.round === waveRound);
+function skipWave(i) {
+  pushUndo('skip wave');
+  stagedWaves.splice(i, 1);
+  saveSession();
+  checkWaveReminders();
+}
+
+async function spawnWave(i) {
+  const wave = stagedWaves[i];
   if (!wave) return;
-  // Find the pick from the staged picks snapshot (stagedPicksByKey),
-  // since _BP.picks is drained by loadAllPicks() after staging.
-  const pick = stagedPicksByKey[pickKey];
-  if (!pick) {
-    alert('Cannot spawn wave — pick "' + pickKey + '" not found in current pick list.\nTry adding the monster manually via the bestiary.');
-    return;
-  }
-  // Temporarily override picks with just this wave pick at the requested count,
-  // then call the standard add path, then restore.
-  const savedPicks = _BP.picks;
-  _BP.picks = [{ ...pick, qty: wave.count || 1 }];
-  // loadAllPicks() empties _BP.picks, closes picker, calls render+pushState.
-  // We restore savedPicks (minus the spawned wave) after.
+  const pick = stagedPicksByKey[wave.pickKey];
+  if (!pick) { UI.toast('That wave\'s monster was removed from the encounter — add it from the bestiary.', 'error'); return; }
+  // After a refresh the bestiary hasn't been loaded yet.
+  if (!(await ensureBestiary())) { UI.toast('Could not load the bestiary. Try again.', 'error'); return; }
+  const at = stagedWaves.indexOf(wave);
+  if (at < 0) return;   // clicked twice while loading
+  // Run just this wave through the bestiary add path; the DM's cart waits.
+  const cart = _BP.picks;
+  _BP.picks = [{ ...toPick(pick), qty: wave.count || 1 }];
   loadAllPicks();
-  // Restore the remaining picks (minus the ones loadAllPicks consumed).
-  _BP.picks = savedPicks;
-  // Remove the spawned wave from the queue and refresh banners.
-  stagedWaves = stagedWaves.filter(w => !(w.pickKey === pickKey && w.round === waveRound));
+  _BP.picks = cart;
+  stagedWaves.splice(at, 1);
+  saveSession();
   checkWaveReminders();
 }
 </script>

@@ -358,9 +358,9 @@
     <div class="ornament bottom">— ✦ —</div>
   </main>
 
-  <script src="auth.js?v=2"></script>
-  <script src="spire-ui.js?v=1"></script>
-  <script src="spire-api.js?v=2"></script>
+  <script src="auth.js?v=3"></script>
+  <script src="spire-ui.js?v=2"></script>
+  <script src="spire-api.js?v=3"></script>
   <script>
     // ═══════════════════════════════════════════════════════════════════
     //  Cloudflare Worker proxy URL
@@ -634,7 +634,7 @@
       items.forEach(p => {
         const div = document.createElement('div');
         div.className = 'selected-item';
-        const choicePart = p.choiceValue ? `<span class="item-choice">— ${p.choiceValue}</span>` : '';
+        const choicePart = p.choiceValue ? `<span class="item-choice">— ${UI.escapeHtml(p.choiceValue)}</span>` : '';
         div.innerHTML = `<span class="item-name">${p.name}${choicePart}</span><span class="item-pts">${p.cost} pt${p.cost !== 1 ? 's' : ''}</span>`;
         list.appendChild(div);
       });
@@ -677,6 +677,15 @@
       updateCards();
       renderSelectedList();
       hideFeedback();
+      enableSend();
+    }
+
+    // Any change after a send makes the sheet sendable again.
+    function enableSend() {
+      const btn = document.getElementById('send-btn');
+      if (!btn.disabled) return;
+      btn.disabled  = false;
+      btn.innerHTML = discordIcon() + ' Send selections to DM';
     }
 
     // ── Handle choice input changes ───────────────────────────────────
@@ -684,6 +693,7 @@
       if (spent[id]) {
         spent[id].choiceValue = value === '— choose —' ? '' : value;
         renderSelectedList();
+        enableSend();
       }
     }
 
@@ -770,6 +780,8 @@
       }
 
       const payload = {
+        type: 'perk_submission',
+        ...(Auth.playerCreds() || {}),
         embeds: [{
           title:  '📜 Campaign Creation Bonus — Perk Selections',
           color:  colorMap[selectedType] || 0x8B7355,
@@ -778,7 +790,7 @@
             { name: 'Character',    value: charName,   inline: true },
             { name: 'Class',        value: `${selectedClass} (${typeLabel})`, inline: true },
             { name: 'Points spent', value: `${totalSpent} / ${total}`,        inline: true },
-            { name: '────────────────────────', value: ' ', inline: false },
+            { name: '────────────────────────', value: '\u200b', inline: false },
             ...perkFields
           ],
           footer:    { text: 'Sent via Campaign Creation Bonus sheet' },
@@ -794,14 +806,15 @@
       try {
         const res = await fetch(WORKER_URL, {
           method:  'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: Auth.dmHeaders(),
           body:    JSON.stringify(payload)
         });
         if (res.ok) {
           showFeedback('success', `✦ Sent! Your DM has received ${charName}'s perk selections in Discord.`);
           btn.innerHTML = '✦ Selections sent';
         } else {
-          showFeedback('error', `⚠ Something went wrong (${res.status}). Try again or let your DM know.`);
+          const why = (await res.json().catch(() => null))?.error || res.status;
+          showFeedback('error', `⚠ Not sent (${why}). Try again or let your DM know.`);
           btn.disabled  = false;
           btn.innerHTML = discordIcon() + ' Send selections to DM';
         }

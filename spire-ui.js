@@ -74,7 +74,7 @@
       };
       const onKey = (e) => {
         if (e.key === 'Escape') { e.stopPropagation(); cleanup(false); }
-        else if (e.key === 'Enter') { e.preventDefault(); cleanup(true); }
+        else if (e.key === 'Enter') { e.preventDefault(); cleanup(document.activeElement === okBtn); }
       };
       okBtn.onclick = () => cleanup(true);
       cancelBtn.onclick = () => cleanup(false);

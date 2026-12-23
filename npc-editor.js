@@ -27,7 +27,7 @@
 //    locations   [{id, name, parent?}] for the location selects
 //    timeline    optional timeline entries array — powers APPEARS IN
 //    entryHref   optional fn(entry) → href for APPEARS IN links
-//    persist     async fn() → boolean; saves the npcs array to KV
+//    persist     async fn({changedId}|{deletedId}) → boolean; saves to KV
 //    onSaved     fn(npc, isNew) — after a successful save
 //    onDeleted   fn(id) — after a successful delete
 //    onCancel    fn() — Cancel pressed / modal dismissed
@@ -110,7 +110,7 @@
     return `<option value="">${emptyLabel}</option>` + opts;
   }
 
-  function today() { return new Date().toISOString().slice(0, 10); }
+  function today() { return new Date().toLocaleDateString('en-CA'); }
 
   // ── the editor ─────────────────────────────────────────────────
   function open(opts) {
@@ -254,8 +254,12 @@
           if (!(await confirmBox('Delete this history entry?'))) return;
           const rec2 = currentRecord();
           if (!rec2) return;
-          rec2.history = (rec2.history || []).filter(h => h.id !== btn.dataset.h);
-          await persist();
+          const before = rec2.history || [];
+          rec2.history = before.filter(h => h.id !== btn.dataset.h);
+          if (!(await persist({ changedId: rec2.id }))) {
+            rec2.history = before;
+            notify('Could not delete that history entry — try again.', 'error');
+          }
           renderHistory();
         });
       });
@@ -317,9 +321,9 @@
         npcs[idx] = { ...npcs[idx], ...fields };
         rec = npcs[idx];
       }
-      const ok = await persist();
+      const ok = await persist({ changedId: rec.id });
       if (!ok) {
-        if (creating) npcs.pop();
+        if (creating) { const i = npcs.indexOf(rec); if (i >= 0) npcs.splice(i, 1); }
         notify('Failed to save NPC — check your DM session and try again.', 'error');
         return;
       }
@@ -363,7 +367,8 @@
         notify('Add at least one of: new location, new activity, or a note.', 'error');
         return;
       }
-      rec.history = rec.history || [];
+      const undo = { history: rec.history || [], currentLocationId: rec.currentLocationId, currentActivity: rec.currentActivity };
+      rec.history = undo.history.slice();
       rec.history.push({
         id: 'h' + Date.now() + Math.floor(Math.random() * 1000),
         locationId: newLoc || rec.currentLocationId || null,
@@ -372,7 +377,11 @@
       });
       if (newLoc) rec.currentLocationId = newLoc;
       if (newActivity) rec.currentActivity = newActivity;
-      await persist();
+      if (!(await persist({ changedId: rec.id }))) {
+        Object.assign(rec, undo);   // keep the form filled in for a retry
+        notify('Could not log that — check your connection and try again.', 'error');
+        return;
+      }
       f('location').value = rec.currentLocationId || '';
       f('activity').value = rec.currentActivity || '';
       f('move-loc').value = ''; f('move-activity').value = '';

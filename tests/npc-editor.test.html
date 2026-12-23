@@ -104,13 +104,19 @@ async function run() {
   ctl.close();
   check(!document.querySelector('.modal-overlay.is-visible'), 'openModal: close removes overlay');
 
-  // ── delete (confirm dialog auto-accept via Enter) ──
+  // ── delete (confirm dialog: Enter activates the focused button) ──
   NPCEditor.open({
     host, npc: npcs.find(n => n.id === 'halen-vos'), npcs, characters, locations, timeline, persist,
     onDeleted: (id) => { log('  (onDeleted ' + id + ')'); },
   });
   host.querySelector('[data-b="delete"]').click();
   await wait(80);   // confirm dialog opens
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await wait(50);
+  check(npcs.find(n => n.id === 'halen-vos'), 'delete: Enter on Cancel (the default) keeps the record');
+  host.querySelector('[data-b="delete"]').click();
+  await wait(80);
+  document.querySelector('.spire-confirm-ok').focus();
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   await wait(50);
   check(!npcs.find(n => n.id === 'halen-vos'), 'delete: record removed after confirm');

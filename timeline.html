@@ -540,9 +540,9 @@
     </footer>
   </main>
 
-  <script src="auth.js?v=2"></script>
-  <script src="spire-api.js?v=2"></script>
-  <script src="spire-ui.js?v=1"></script>
+  <script src="auth.js?v=3"></script>
+  <script src="spire-api.js?v=3"></script>
+  <script src="spire-ui.js?v=2"></script>
   <script>
     const WORKER_URL = API.WORKER_URL;
 
@@ -638,8 +638,8 @@
         nameMaps.characters = Object.fromEntries((cl || []).map(c => [c.id, c.name]));
       } catch {}
       try {
-        const r = await fetch(WORKER_URL + '?type=map_data', { cache: 'no-store' });
-        if (r.ok) {
+        const r = ident.role === 'player' ? null : await fetch(WORKER_URL + '?type=map_data', { cache: 'no-store' });
+        if (r && r.ok) {
           const d = await r.json();
           nameMaps.locations = Object.fromEntries((d?.locations || []).map(l => [l.id, l.name]));
         }
@@ -647,10 +647,11 @@
       try {
         if (ident.role === 'player') {
           const creds = Auth.playerCreds();
-          const r = await fetch(`${WORKER_URL}?type=npc_roster&characterId=${encodeURIComponent(creds.characterId)}&code=${encodeURIComponent(creds.code)}`, { cache: 'no-store' });
+          const r = await fetch(`${WORKER_URL}?type=player_view&characterId=${encodeURIComponent(creds.characterId)}&code=${encodeURIComponent(creds.code)}`, { cache: 'no-store' });
           if (r.ok) {
-            const arr = await r.json();
-            nameMaps.npcs = Object.fromEntries((arr || []).map(n => [n.id, n.name]));
+            const d = await r.json();
+            nameMaps.npcs = Object.fromEntries((d?.npcs || []).map(n => [n.id, n.name]));
+            nameMaps.locations = Object.fromEntries((d?.map?.locations || []).map(l => [l.id, l.name]));
           }
         } else if (isDM) {
           const r = await fetch(WORKER_URL + '?type=npcs', { cache: 'no-store', headers: Auth.dmHeaders() });
@@ -745,9 +746,12 @@
       const tags     = Array.isArray(e.tags) ? e.tags.filter(Boolean) : [];
       const isOpen   = expanded.has(e.id);
 
-      const locChips  = (e.locationIds  || []).map(id => `<a class="entry-chip loc"  href="map.html#${esc(id)}">${esc(nameMaps.locations[id]  || id)}</a>`).join('');
-      const charChips = (e.characterIds || []).map(id => `<span class="entry-chip char">${esc(nameMaps.characters[id] || id)}</span>`).join('');
-      const npcChips  = (e.npcIds       || []).map(id => `<span class="entry-chip npc">${esc(nameMaps.npcs[id]       || id)}</span>`).join('');
+      // An id we have no name for is something this viewer hasn't discovered.
+      // The id itself is a giveaway ("the-traitor-duke"), so leave it out.
+      const known = (ids, names) => (ids || []).filter(id => isDM || names[id]);
+      const locChips  = known(e.locationIds, nameMaps.locations).map(id => `<a class="entry-chip loc"  href="map.html#${esc(id)}">${esc(nameMaps.locations[id]  || id)}</a>`).join('');
+      const charChips = known(e.characterIds, nameMaps.characters).map(id => `<span class="entry-chip char">${esc(nameMaps.characters[id] || id)}</span>`).join('');
+      const npcChips  = known(e.npcIds, nameMaps.npcs).map(id => `<span class="entry-chip npc">${esc(nameMaps.npcs[id]       || id)}</span>`).join('');
       const allChips  = locChips + charChips + npcChips;
 
       const realDateAttr = /^\d{4}-\d{2}-\d{2}$/.test(dateReal) ? ` datetime="${esc(dateReal)}"` : '';
