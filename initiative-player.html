@@ -51,6 +51,36 @@ body {
 .conn-bar.waiting { color: var(--c-ink-faint); background: var(--c-surface);      border: 1px solid var(--c-border); }
 .conn-bar.error   { color: var(--c-error);     background: rgba(196,96,76,0.10);  border: 1px solid rgba(196,96,76,0.45); }
 
+/* ── Your character ── */
+.me { width: 100%; max-width: 640px; margin-bottom: 0.9rem; }
+.me [hidden], .me[hidden] { display: none; }
+.me-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; margin-bottom: 8px; background: var(--c-surface-2); border: 1px solid var(--c-border-light); border-radius: var(--radius-sm); }
+.me-row label { font-size: 1rem; }
+.me-row input { width: 68px; min-height: 42px; text-align: center; font-size: 1.15rem; font-family: var(--font-body); background: var(--c-bg); color: var(--c-ink); border: 1px solid var(--c-border-light); border-radius: var(--radius-sm); }
+.me-row input:focus { outline: none; border-color: var(--c-teal); box-shadow: 0 0 0 3px rgba(74,149,149,0.2); }
+.me-row .btn { min-height: 42px; }
+#me-hp label { flex: 1 1 55%; }
+#me-hp .btn { flex: 1 1 27%; padding-left: 6px; padding-right: 6px; }
+.me-big { flex: 1; }
+.me-status { min-height: 1.2em; font-size: 0.92rem; color: var(--c-ink-light); }
+.me-status.is-error { color: var(--c-error); }
+.lobby-party { margin-top: 1rem; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.lobby-party span { padding: 4px 12px; border: 1px solid var(--c-border-light); border-radius: 14px; color: var(--c-ink-light); }
+.lobby-party .in { color: var(--c-success); border-color: var(--c-success); }
+
+/* ── TV view (?view=tv) ── */
+body.tv main, body.tv .header, body.tv .combat-view, body.tv .conn-bar, body.tv .lobby-screen { max-width: 1500px !important; }
+body.tv .header h1 { font-size: 1.7rem; }
+body.tv .round-badge { font-size: 1.3rem; } body.tv .round-badge span { font-size: 1.8rem; }
+body.tv .header .btn, body.tv .notes-preview, body.tv .row-expanded, body.tv .conn-bar.live { display: none !important; }
+body.tv .active-banner { font-size: 2rem; padding: 18px 26px; } body.tv .active-banner small { font-size: 1.25rem; }
+body.tv .row { cursor: default; margin-bottom: 10px; }
+body.tv .row-main { grid-template-columns: 80px minmax(0,1fr) auto; padding: 14px 24px; }
+body.tv .init-num { font-size: 2.1rem; } body.tv .name-text { font-size: 1.7rem; }
+body.tv .cond-tag { font-size: 1rem; padding: 3px 12px; border-radius: 14px; }
+body.tv .hp-block { min-width: 260px; } body.tv .hp-label { display: none; } body.tv .hp-bar-wrap { height: 14px; } body.tv .hp-num { font-size: 1.25rem; }
+body.tv .ac-chip { display: none !important; }
+
 /* ── Lobby screen ── */
 .lobby-screen {
   width: 100%;
@@ -350,11 +380,41 @@ body {
 
 <div class="conn-bar waiting" id="conn-bar">⟳ Connecting…</div>
 
+<!-- YOUR CHARACTER: what the DM lets you do from here (see renderMe) -->
+<section class="me" id="me" aria-label="Your character" hidden>
+  <div class="me-login" id="me-login" hidden>
+    <div class="login-banner"><span>Playing in this fight?</span><button class="login-trigger" type="button" id="me-login-btn">Log in as your character</button></div>
+  </div>
+  <form class="me-row" id="me-init" hidden>
+    <label for="me-init-v"><b>Roll initiative!</b> Your total:</label>
+    <input id="me-init-v" type="text" inputmode="numeric" autocomplete="off" maxlength="3">
+    <button class="btn btn--brass" type="submit">Send</button>
+  </form>
+  <div class="me-row" id="me-turn" hidden>
+    <button class="btn btn--brass me-big" type="button" id="me-end">End my turn</button>
+    <button class="btn btn--ghost me-big" type="button" id="me-ready" aria-pressed="false">I'm ready</button>
+  </div>
+  <form class="me-row" id="me-save" hidden>
+    <label for="me-save-v"><b>Death save.</b> Number on the d20:</label>
+    <input id="me-save-v" type="text" inputmode="numeric" autocomplete="off" maxlength="2">
+    <button class="btn btn--brass" type="submit">Send</button>
+  </form>
+  <form class="me-row" id="me-hp" hidden>
+    <label for="me-hp-v">My HP</label>
+    <input id="me-hp-v" type="text" inputmode="numeric" autocomplete="off" maxlength="3" placeholder="8">
+    <button class="btn btn--danger" type="button" data-kind="dmg">Damage</button>
+    <button class="btn btn--ghost" type="button" data-kind="heal">Heal</button>
+    <button class="btn btn--ghost" type="button" data-kind="temp" title="Sets your temporary HP">Temp</button>
+  </form>
+  <div class="me-status" id="me-status" role="status"></div>
+</section>
+
 <!-- LOBBY SCREEN -->
 <div class="lobby-screen" id="lobby-screen">
   <div class="lobby-icon">⚔</div>
   <div class="lobby-title">Combat incoming</div>
-  <div class="lobby-sub">Your DM is preparing the encounter…</div>
+  <div class="lobby-sub" id="lobby-sub">Your DM is preparing the encounter…</div>
+  <div class="lobby-party" id="lobby-party"></div>
   <div class="lobby-dots" style="margin-top:1.2rem">
     <span>●</span><span>●</span><span>●</span>
   </div>
@@ -371,10 +431,13 @@ body {
 <script src="auth.js?v=3"></script>
 <script src="spire-api.js?v=3"></script>
 <script src="spire-ui.js?v=2"></script>
-<script src="initiative-notes.js?v=2"></script>
+<script src="initiative-notes.js?v=3"></script>
 <script>
 const WORKER_URL = API.WORKER_URL;
 const POLL_MS    = 2500;
+
+const TV = new URLSearchParams(location.search).get('view') === 'tv';
+if (TV) document.body.classList.add('tv');
 
 let failCount = 0;
 let expandedId = null;   // combatant.id currently expanded, or null
@@ -387,7 +450,7 @@ function bindRowClick(rowEl, combatantId) {
   const id = String(combatantId);
   rowEl.addEventListener('click', (e) => {
     // Ignore clicks inside the expanded area (form inputs, delete buttons)
-    if (e.target.closest('.row-expanded')) return;
+    if (TV || e.target.closest('.row-expanded')) return;
     expandedId = (expandedId === id) ? null : id;
     renderExpandedState();
   });
@@ -697,6 +760,7 @@ function showTurn(s, me) {
   const mine = !!active && isMine(active, me);
   const key = active ? s.round + ':' + active.id : '';
   if (mine && lastTurnKey !== null && key !== lastTurnKey && navigator.vibrate) navigator.vibrate([120, 60, 120]);
+  if (TV && key !== lastTurnKey) setTimeout(() => document.querySelector('.row.is-active')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
   lastTurnKey = key;
   banner.className = 'active-banner show' + (mine ? ' is-me' : '');
   const text = !active ? 'Combat begins — stand ready'
@@ -710,7 +774,134 @@ function showTurn(s, me) {
   document.title = mine ? '▶ Your turn!' : 'Initiative — Player View';
 }
 
-function showLobby() {
+// ── Your character ────────────────────────────────────────────────
+// Everything here is a request: it waits on the server until the DM's War
+// Table applies it, which the broadcast confirms through `acks`. The controls
+// are fixed markup that is only shown, hidden and relabelled, so a poll never
+// disturbs what you are typing.
+const $ = id => document.getElementById(id);
+let sending = false;
+let waiting = null;      // { at, since, fight } — sent, not yet dealt with by the DM
+let endedTurn = null;    // round:id of the turn you said you were done with
+let statusHold = 0;      // keep an error or "Done" on screen until then
+
+function meStatus(text, isError, holdMs) {
+  const el = $('me-status');
+  if (el.textContent !== text) el.textContent = text;
+  el.classList.toggle('is-error', !!isError);
+  statusHold = holdMs ? Date.now() + holdMs : 0;
+}
+
+function renderMe(s) {
+  const creds = Auth.playerCreds();
+  const live = !!s && (s.mode === 'combat' || s.mode === 'lobby');
+  const list = (live && s.combatants) || [], allow = (live && s.allow) || {};
+  const mine = creds && list.find(c => isMine(c, creds));
+  const fighting = live && s.mode === 'combat';
+  const show = (id, on) => { $(id).hidden = !on; };
+
+  const anonymous = Auth.getRole() === 'anonymous';
+  show('me', !TV && live && ((anonymous && (allow.init || allow.hp || allow.turn)) || !!mine));
+  show('me-login', anonymous);
+  show('me-init', !!mine && !fighting && allow.init);
+  const myTurn = fighting && !!mine && list[s.activeIndex] === mine;
+  const dead = !!mine && mine.deathSaves && mine.deathSaves.fail >= 3;
+  show('me-turn', fighting && !!mine && allow.turn && !dead);
+  show('me-end', myTurn);
+  show('me-ready', !myTurn);
+  show('me-hp', fighting && !!mine && allow.hp && !dead);
+  show('me-save', fighting && !!mine && allow.hp && mine.hp === 0 && !dead && !(mine.deathSaves && mine.deathSaves.ok >= 3));
+  if (!mine) return;
+
+  if (waiting && s.fight !== waiting.fight) { waiting = null; meStatus('That fight ended before your DM got it.', false, 6000); }
+  if (waiting && ((s.acks || {})[creds.characterId] || 0) >= waiting.at) { waiting = null; meStatus('✓ Done', false, 3000); }
+  const key = s.round + ':' + mine.id;
+  if (!myTurn) endedTurn = null;
+  $('me-end').textContent = endedTurn === key ? 'Done. Waiting for your DM…' : 'End my turn';
+  $('me-ready').textContent = mine.ready ? "✓ Ready. You're set" : "I'm ready";
+  $('me-ready').setAttribute('aria-pressed', String(!!mine.ready));
+  if (waiting) {
+    meStatus(Date.now() - waiting.since > 15000 ? "Sent. Your DM's screen hasn't picked it up yet." : 'Sent…');
+  } else if (Date.now() > statusHold) {
+    meStatus(!fighting && mine.initIn ? `Your initiative is in: ${mine.init}. Send again to change it.` : '');
+  }
+}
+
+async function sendAction(kind, value) {
+  const me = Auth.playerCreds();
+  if (!me || sending) return false;
+  sending = true;
+  meStatus('Sending…');
+  const body = JSON.stringify({ type: 'initiative_action', characterId: me.characterId, code: me.code, kind, value,
+    nonce: Date.now().toString(36) + Math.random().toString(36).slice(2, 8) });
+  let error = 'No connection. Try again.';
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise(r => setTimeout(r, 1200));
+    try {
+      const res = await fetch(WORKER_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      const out = await res.json().catch(() => ({}));
+      if (res.ok) {
+        waiting = { at: out.at, since: Date.now(), fight: lastSnapshot && lastSnapshot.fight };
+        sending = false;
+        meStatus('Sent…');
+        return true;
+      }
+      error = res.status === 401 ? 'Your login code has changed. Log in again from the home page.'
+        : res.status >= 500 ? "Not sent. The server didn't answer, so try again." : `Not sent: ${out.error || 'the server refused it'}.`;
+      if (res.status < 500) break;       // a real refusal; asking again won't help
+    } catch { /* offline: retry with the same nonce, so it can't count twice */ }
+  }
+  sending = false;
+  meStatus(error, true, 8000);
+  return false;
+}
+// Reads a whole number from a box, or explains and returns null.
+function numberFrom(id, min, max, what) {
+  const raw = $(id).value.trim();
+  const n = /^[+-]?\d+$/.test(raw) ? parseInt(raw, 10) : NaN;
+  if (n >= min && n <= max) return n;
+  meStatus(what, true, 5000);
+  $(id).focus();
+  return null;
+}
+async function sendFrom(id, kind, n) {
+  if (n === null) return;
+  const typed = $(id).value;
+  // Clear only what was sent, not something typed since.
+  if (await sendAction(kind, n) && $(id).value === typed) $(id).value = '';
+}
+$('me-init').addEventListener('submit', e => { e.preventDefault(); sendFrom('me-init-v', 'init', numberFrom('me-init-v', -10, 60, 'Type your initiative total, like 17.')); });
+$('me-save').addEventListener('submit', e => { e.preventDefault(); sendFrom('me-save-v', 'save', numberFrom('me-save-v', 1, 20, 'Type the number on the d20, 1 to 20.')); });
+$('me-hp').addEventListener('submit', e => { e.preventDefault(); meStatus('Tap Damage, Heal or Temp.', true, 4000); });
+$('me-hp').addEventListener('click', e => {
+  const kind = e.target.dataset.kind;
+  if (kind) sendFrom('me-hp-v', kind, numberFrom('me-hp-v', kind === 'temp' ? 0 : 1, 999, 'Type a number first.'));
+});
+$('me-end').addEventListener('click', async () => {
+  const s = lastSnapshot, c = s && s.combatants[s.activeIndex];
+  if (c && await sendAction('end')) { endedTurn = s.round + ':' + c.id; renderMe(lastSnapshot); }
+});
+$('me-ready').addEventListener('click', () => sendAction('ready', $('me-ready').getAttribute('aria-pressed') !== 'true'));
+$('me-login-btn').addEventListener('click', e => openInlineLogin(e.target.closest('.login-banner')));
+
+// The TV stays on, and follows the turn when the list is longer than the screen.
+if (TV && navigator.wakeLock) {
+  const stayAwake = () => { if (!document.hidden) navigator.wakeLock.request('screen').catch(() => {}); };
+  stayAwake();
+  document.addEventListener('visibilitychange', stayAwake);
+}
+
+function draw(data) {
+  // No mode at all = no combat has ever been run here.
+  if (!data || data.mode !== 'combat') showLobby(data); else showCombat(data);
+  renderMe(data);
+}
+
+function showLobby(s) {
+  const asked = !!(s && s.allow && s.allow.init);
+  $('lobby-sub').textContent = asked ? 'Roll initiative and send your total.' : 'Your DM is preparing the encounter…';
+  $('lobby-party').innerHTML = !asked ? '' : (s.combatants || []).filter(c => c && c.type === 'pc').map(c =>
+    `<span class="${c.initIn ? 'in' : ''}">${c.initIn ? '✓ ' : ''}${escapeAttr(c.name)}</span>`).join('');
   document.getElementById('lobby-screen').classList.add('show');
   document.getElementById('combat-view').classList.remove('show');
   document.getElementById('active-banner').classList.remove('show');
@@ -862,6 +1053,7 @@ function updateRowContent(row, c, isActive) {
   hpNum.textContent = isPC && c.hp === 0 && ds
     ? (ds.fail >= 3 ? 'Dead' : ds.ok >= 3 ? 'Stable' : `Saves ✓${ds.ok} ✗${ds.fail}`)
     : hpLabel(hpPct, c.type, c.hp, c.maxHp);
+  if (isPC && c.ready && !isActive) hpNum.textContent += ' · ready';
   if (isPC && c.tempHp) {
     const t = document.createElement('span');
     t.className = 'temp'; t.title = 'Temporary HP'; t.textContent = ' +' + c.tempHp;
@@ -940,8 +1132,7 @@ async function poll() {
     bar.textContent = '✦ Live — updates every few seconds';
 
     lastSnapshot = data;
-    // No mode at all = no combat has ever been run here.
-    if (!data || data.mode !== 'combat') showLobby(); else showCombat(data);
+    draw(data);
   } catch {
     failCount++;
     const bar = document.getElementById('conn-bar');
@@ -966,7 +1157,7 @@ async function refreshOnce() {
     if (!res.ok) return;
     const data = await res.json();
     lastSnapshot = data;
-    if (!data || data.mode !== 'combat') showLobby(); else showCombat(data);
+    draw(data);
   } catch {}
 }
 
@@ -1006,6 +1197,7 @@ async function openInlineLogin(bannerEl) {
       submit.disabled = false;
       return;
     }
+    submit.disabled = false;
     // Logged in. Refresh data once; on next render the banner becomes the form.
     await refreshOnce();
   });

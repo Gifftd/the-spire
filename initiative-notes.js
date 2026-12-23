@@ -37,6 +37,8 @@
     for (const c of combatants) {
       if (!c) continue;
       if (!isDM && c.hidden) continue;          // drop hidden for non-DM
+      // Before the fight starts, players see who they are, not what is waiting.
+      if (!isDM && state.mode === 'lobby' && c.type !== 'pc') continue;
 
       // Shallow clone so we don't mutate input
       const clone = Object.assign({}, c);
@@ -125,6 +127,49 @@
     return false;
   }
 
+  // ─── Player combat actions ─────────────────────────────────────────
+  // A player's phone never edits the fight. It queues an action (worker key
+  // initiative_inbox:<characterId>) that the DM's War Table applies.
+  // state.allow = { init, hp, turn } is the DM's say over what is accepted.
+  function ownsCombatant(c, character) {
+    if (!c || c.hidden || c.type !== 'pc' || !character) return false;
+    if (c.characterId) return c.characterId === character.id;
+    const norm = x => String(x || '').trim().toLowerCase();
+    return !!norm(c.name) && norm(c.name) === norm(character.name);
+  }
+  // Returns { ok:true, action } or { ok:false, error }. Pure.
+  function validateAction(state, character, input) {
+    const no = error => ({ ok: false, error });
+    const s = state || {}, allow = s.allow || {}, i = input || {};
+    const visible = (Array.isArray(s.combatants) ? s.combatants : []).filter(c => c && !c.hidden);
+    const c = visible.find(x => ownsCombatant(x, character));
+    if (!c) return no('your character is not in this fight');
+    const whole = (min, max) => Number.isInteger(i.value) && i.value >= min && i.value <= max;
+    const action = { kind: i.kind, combatantId: String(c.id), fight: s.fight || null };
+    if (i.kind === 'init') {
+      if (s.mode !== 'lobby' || !allow.init) return no('the DM is not taking initiative right now');
+      if (!whole(-10, 60)) return no('enter your initiative total');
+      action.value = i.value;
+    } else if (i.kind === 'dmg' || i.kind === 'heal' || i.kind === 'temp') {
+      if (s.mode !== 'combat' || !allow.hp) return no('the DM is tracking HP');
+      if (!whole(i.kind === 'temp' ? 0 : 1, 999)) return no('enter a whole number');
+      action.value = i.value;
+    } else if (i.kind === 'save') {
+      if (s.mode !== 'combat' || !allow.hp) return no('the DM is tracking death saves');
+      if (c.hp !== 0) return no('you are not at 0 HP');
+      if (!whole(1, 20)) return no('enter the number on the d20');
+      action.value = i.value;
+    } else if (i.kind === 'ready' || i.kind === 'end') {
+      if (s.mode !== 'combat' || !allow.turn) return no('the DM is running the turns');
+      if (i.kind === 'ready') action.value = !!i.value;
+      else {
+        if (visible[s.activeIndex] !== c) return no('it is not your turn');
+        action.turn = s.round + ':' + c.id;   // so a late tap can't end someone else's
+      }
+    } else return no('unknown action');
+    return { ok: true, action };
+  }
+
   // Public exports.
   const InitiativeNotes = {
     MAX_NOTE_LENGTH,
@@ -134,6 +179,8 @@
     mergeDMWritePreservingNotes,
     validateNote,
     canDeleteNote,
+    ownsCombatant,
+    validateAction,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = InitiativeNotes;

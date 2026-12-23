@@ -9,6 +9,31 @@ Dates are YYYY-MM-DD.
 
 ## [Unreleased] — 2026-12-23
 
+### Players take part from their phones; TV view
+
+**Deploy `cloudflare-worker.js` before publishing the pages.** With the old
+worker, players would see the new buttons but sending would fail.
+
+- **Ask players for initiative** (War Table lobby): each logged-in player
+  types their total on The Round. Both sides see who is still missing, and
+  starting early asks first.
+- **End my turn / I'm ready**: ending a turn moves the tracker on, unless the
+  DM has a roll half made or a monster has legendary or villain actions left.
+  Then it shows "Vex is done with their turn" and the DM decides.
+- **Own HP, temp HP and death saves**, off until the DM ticks it under
+  PLAYERS' PHONES. Damage runs through the normal rules (temp HP, concentration
+  prompt); death saves take the d20 (1 = two failures, 20 = up with 1 HP).
+- The War Table stays the only thing that changes the fight. Every player
+  action is one undo step, and undoing it doesn't bring it back.
+- **TV view** (`initiative-player.html?view=tv`): a large turn order for a
+  shared screen, with only what players may see. Keeps the screen awake.
+- Players no longer receive the enemies waiting in the lobby.
+- Worker: new `initiative_action` POST, one KV key per player so simultaneous
+  taps can't overwrite each other. It checks the login, that it is the
+  player's own character, and what the DM allows. Turn-order polling shares a
+  30-second copy of the character list, which saves KV reads.
+- Tests: 8 new checks for player actions, 6 for death saves.
+
 ### War Table: run monster turns from the stat block
 
 Pages only — no worker change. New `initiative-turns.js` (rules, no DOM),

@@ -92,6 +92,15 @@ c = mk(1, { type: 'pc', hp: 0 });
 C.applyDamage(c, 3, true);
 eq(c.deathSaves.fail, 2, 'a critical hit at 0 HP is two failed death saves');
 
+// ── death saving throws ──
+const down = over => mk(1, Object.assign({ type: 'pc', hp: 0, dead: true }, over));
+c = down(); eq([C.deathSave(c, 10), c.deathSaves], ['ok', { ok: 1, fail: 0 }], '10 succeeds');
+c = down(); eq([C.deathSave(c, 9), c.deathSaves], ['fail', { ok: 0, fail: 1 }], '9 fails');
+c = down({ deathSaves: { ok: 0, fail: 1 } }); eq([C.deathSave(c, 1), c.deathSaves.fail], ['dead', 3], 'natural 1 is two failures');
+c = down({ deathSaves: { ok: 1, fail: 2 } }); eq([C.deathSave(c, 20), c.hp, c.dead, c.deathSaves], ['up', 1, false, { ok: 0, fail: 0 }], 'natural 20: back up with 1 HP');
+c = down({ deathSaves: { ok: 2, fail: 2 } }); eq([C.deathSave(c, 15), C.deathSave(c, 2), c.deathSaves], ['stable', null, { ok: 3, fail: 2 }], 'third success is stable, and no more saves are taken');
+eq(C.deathSave(mk(1, { type: 'pc' }), 5), null, 'no death save above 0 HP');
+
 // ── naming ──
 eq(C.nextNames('Goblin', 1, []), ['Goblin'], 'single: no number');
 eq(C.nextNames('Goblin', 2, []), ['Goblin 1', 'Goblin 2'], 'group: numbered');
