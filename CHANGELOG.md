@@ -9,6 +9,35 @@ Dates are YYYY-MM-DD.
 
 ## [Unreleased] — 2026-12-23
 
+### War Table: run monster turns from the stat block
+
+Pages only — no worker change. New `initiative-turns.js` (rules, no DOM),
+which reuses `crucible-parser.js` to read stat blocks.
+
+- **Turn panel** above the turn order. A monster's abilities are buttons:
+  pick a target and it rolls to hit against AC, rolls damage and applies it
+  as one undo step. Every number can be typed over with real dice.
+  Multiattack moves on to the next attack owed.
+- **Saving throws** for a whole group: monsters roll their own, the DM types
+  the players' totals, then full/half/no damage and conditions land together.
+  "Group save…" does the same for a player's Fireball or a trap (`8d6` rolls).
+- **Damage types**: resistances, immunities and vulnerabilities come from the
+  stat block. Works in the panel, in the group bar, and by typing `14 fire`
+  on a card. "Nonmagical" resistances are pointed out, never applied.
+- **Limited abilities**: recharge rolls at the start of the turn, uses per
+  day, legendary actions and resistances, villain actions, and regeneration
+  (which notes if fire or acid should have stopped it). The panel lists who
+  can still act between turns; "Act" on a card runs a monster out of turn.
+- Damage that only sometimes applies ("or 9 if it charged") starts off and is
+  one tap to add. Abilities the parser can't read show their text instead.
+- Conditions set advantage, disadvantage and automatic critical hits, with
+  the reason shown. A critical hit at 0 HP costs two death saves.
+- **Event log**: who did what each round, kept through refresh and undo, and
+  exported as "Blow by Blow" (DM-only).
+- Monsters typed in by hand can be matched to the bestiary by name.
+- Tests: `tests/initiative-turns.test.html` (46). Every ability of the local
+  1,124-monster bestiary was also opened in the panel without an error.
+
 ### Full audit: War Table overhaul + data-safety fixes in every tool
 
 **Deploy order matters.** Set the Cloudflare secret `DISCORD_WEBHOOK_URL`,

@@ -512,7 +512,7 @@ body {
 .init-input::-webkit-inner-spin-button, .quick-amt::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .combatant-name { flex-wrap: wrap; }
 .combatant-name .nm { overflow-wrap: anywhere; }
-.quick-amt { width: 46px; text-align: center; background: var(--c-bg); border: 1px solid var(--c-border-light); border-radius: 3px; color: var(--c-ink); font-family: var(--font-body); font-size: 0.9rem; padding: 3px 4px; outline: none; -moz-appearance: textfield; appearance: textfield; }
+.quick-amt { width: 58px; text-align: center; background: var(--c-bg); border: 1px solid var(--c-border-light); border-radius: 3px; color: var(--c-ink); font-family: var(--font-body); font-size: 0.9rem; padding: 3px 4px; outline: none; -moz-appearance: textfield; appearance: textfield; }
 .quick-amt:focus { border-color: var(--c-brass); box-shadow: 0 0 0 3px rgba(184,138,90,0.16); }
 .card-actions { align-items: center; }
 .react-btn { font-family: var(--font-display); font-size: 0.62rem; padding: 4px 7px; border-radius: 3px; border: 1px solid var(--c-teal); background: transparent; color: var(--c-teal-bright); cursor: pointer; }
@@ -530,7 +530,7 @@ body {
 .timer-row input { width: 46px; }
 
 /* ── Multi-target bar + save prompts ── */
-.bulk-bar { position: sticky; top: 58px; z-index: 90; display: flex; flex-wrap: wrap; align-items: center; gap: 7px; background: var(--c-surface-3); border: 1px solid var(--c-brass); border-radius: var(--radius-sm); padding: 8px 12px; margin-bottom: 0.8rem; font-family: var(--font-display); font-size: 0.72rem; color: var(--c-brass-bright); box-shadow: var(--shadow-3); }
+.bulk-bar { position: sticky; top: var(--bar-h, 58px); z-index: 90; display: flex; flex-wrap: wrap; align-items: center; gap: 7px; background: var(--c-surface-3); border: 1px solid var(--c-brass); border-radius: var(--radius-sm); padding: 8px 12px; margin-bottom: 0.8rem; font-family: var(--font-display); font-size: 0.72rem; color: var(--c-brass-bright); box-shadow: var(--shadow-3); }
 .bulk-bar.hidden { display: none; }
 .bulk-bar select { background: var(--c-bg); color: var(--c-ink); border: 1px solid var(--c-border-light); border-radius: 3px; padding: 4px 6px; font-family: var(--font-body); font-size: 0.85rem; }
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; margin-bottom: 7px; border-left: 4px solid var(--c-warn); border-radius: var(--radius-sm); background: rgba(200,154,74,0.10); color: var(--c-ink); }
@@ -539,6 +539,45 @@ body {
 .turn-info b { color: var(--c-brass-bright); font-weight: 600; }
 .shortcuts { font-size: 0.8rem; color: var(--c-ink-light); line-height: 1.7; }
 .shortcuts kbd { font-family: var(--font-mono); font-size: 0.7rem; border: 1px solid var(--c-border-light); border-radius: 3px; padding: 0 5px; color: var(--c-ink); }
+/* ── Turn panel ── */
+.turn-panel { position: sticky; top: calc(var(--bar-h, 58px) + 6px); z-index: 80; max-height: min(56vh, 560px); overflow-y: auto; background: var(--c-surface-2); border: 1px solid var(--c-brass); border-left-width: 4px; border-radius: var(--radius-sm); padding: 10px 13px; margin-bottom: 0.8rem; box-shadow: var(--shadow-3); font-size: 0.92rem; color: var(--c-ink); }
+.turn-panel.is-enemy { border-left-color: var(--enemy-accent); }
+.turn-panel.hidden { display: none; }
+.combatant-card { scroll-margin-top: calc(var(--bar-h, 58px) + 16px + var(--panel-h, 0px)); }
+.bulk-bar:not(.hidden) ~ .turn-panel { position: static; }
+.tp-head, .tp-row, .tp-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.tp-head > b { font-family: var(--font-display); font-size: 1rem; letter-spacing: 0.04em; color: var(--c-brass-bright); }
+.tp-row, .tp-group { margin-top: 8px; }
+.tp-gap { flex: 1; }
+.tp-dim { color: var(--c-ink-light); font-size: 0.86rem; }
+.tp-warn { color: var(--c-warn); }
+.tp-last { margin-top: 7px; color: var(--c-success); }
+.tp-group > .tp-dim { flex: 0 0 100%; margin-bottom: -2px; }
+.tp-item { text-align: left; background: var(--c-surface); border: 1px solid var(--c-border-light); border-radius: var(--radius-sm); color: var(--c-ink); font-family: var(--font-body); font-size: 0.95rem; line-height: 1.2; padding: 6px 11px; cursor: pointer; }
+.tp-item b { font-weight: 600; }
+.tp-item small { display: block; color: var(--c-ink-light); font-size: 0.8rem; }
+.tp-item:hover, .tp-chip:hover { border-color: var(--c-brass); }
+.tp-item.is-on, .tp-chip.is-on { border-color: var(--c-brass); background: rgba(184,138,90,0.22); color: var(--c-brass-bright); }
+.tp-item.is-spent { opacity: 0.55; border-style: dashed; }
+.tp-chip { background: transparent; border: 1px solid var(--c-border-light); border-radius: 14px; color: var(--c-ink); font-family: var(--font-body); font-size: 0.88rem; padding: 3px 11px; cursor: pointer; }
+.tp-chip small { color: var(--c-ink-light); }
+.tp-act { margin-top: 10px; padding-top: 3px; border-top: 1px solid var(--c-border-light); }
+.tp-name { font-size: 1rem; }
+.tp-in, .turn-panel select { background: var(--c-bg); border: 1px solid var(--c-border-light); border-radius: 3px; color: var(--c-ink); font-family: var(--font-body); font-size: 0.95rem; padding: 4px 6px; }
+.tp-in { width: 52px; text-align: center; }
+.tp-in.tp-wide { width: 170px; text-align: left; }
+.tp-in:focus, .turn-panel select:focus { outline: none; border-color: var(--c-brass); box-shadow: 0 0 0 3px rgba(184,138,90,0.16); }
+.tp-check { display: inline-flex; align-items: center; gap: 6px; margin-top: 7px; cursor: pointer; }
+.tp-row .tp-check { margin-top: 0; }
+.tp-target > b { min-width: 110px; }
+.tp-body { margin-top: 9px; color: var(--c-ink-light); white-space: pre-wrap; }
+.tp-body summary { cursor: pointer; font-size: 0.86rem; }
+.tp-pips { display: inline-flex; align-items: center; gap: 4px; font-size: 0.86rem; color: var(--c-ink-light); }
+.tp-pip { width: 14px; height: 14px; padding: 0; border-radius: 50%; border: 1px solid var(--c-brass); background: transparent; cursor: pointer; }
+.tp-pip.on { background: var(--c-brass); }
+.event-list { max-height: 260px; overflow-y: auto; font-size: 0.86rem; line-height: 1.4; color: var(--c-ink-light); }
+.ev { padding: 2px 0; }
+.ev-round { margin-top: 5px; color: var(--c-brass-bright); font-family: var(--font-display); font-size: 0.7rem; }
 button.sync-status { background: none; border: none; cursor: pointer; }
 #sync-status-side { width: 100%; }
 .modal--confirm { max-width: 400px; padding: 1.3rem; }
@@ -552,7 +591,10 @@ button.sync-status { background: none; border: none; cursor: pointer; }
   .topbar { padding: 0.6rem 0.8rem; gap: 0.5rem; }
   .topbar h1 { display: none; }
   .combatant-col { padding: 0.7rem; }
-  .bulk-bar { position: static; }
+  .bulk-bar, .turn-panel { position: static; }
+  .turn-panel { max-height: none; scroll-margin-top: 110px; }
+  .tp-chip, .tp-item, .tp-in, .turn-panel select { min-height: 36px; }
+  .tp-pip { width: 22px; height: 22px; }
   .card-main { grid-template-columns: auto 46px minmax(0,1fr) auto; }
   .card-main .ac-badge { grid-row: 1; grid-column: 4; }
   .hp-section { grid-column: 1 / 4; }
@@ -596,18 +638,26 @@ button.sync-status { background: none; border: none; cursor: pointer; }
       <span id="bulk-count"></span>
       <input type="number" class="quick-amt" id="bulk-amt" min="0" placeholder="amt" aria-label="Amount for selected combatants"
         onkeydown="if(event.key==='Enter'){event.preventDefault();bulkHp('dmg')}">
+      <select id="bulk-type" aria-label="Damage type"></select>
       <button class="btn btn-red btn-sm" onclick="bulkHp('dmg')">Damage</button>
       <button class="btn btn-red btn-sm" onclick="bulkHp('half')" title="Half damage, rounded down">Half</button>
       <button class="btn btn-green btn-sm" onclick="bulkHp('heal')">Heal</button>
       <select id="bulk-cond" aria-label="Condition for selected combatants" onchange="bulkCondition(this)"></select>
+      <button class="btn btn-ghost btn-sm" id="bulk-save" onclick="openSave(null,null);panelFolded=false;render()" title="Saving throw for everyone selected">Group save…</button>
       <button class="btn btn-ghost btn-sm" onclick="clearSelection()">Clear</button>
     </div>
+    <div id="turn-panel" class="turn-panel hidden" role="region" aria-label="Current turn"></div>
     <div id="notices" aria-live="polite"></div>
     <div id="empty-state" class="empty-state">No combatants yet. Add PCs and enemies using the panel →</div>
     <div id="combatant-list"></div>
   </div>
 
   <div class="sidebar">
+    <div class="sidebar-section" id="events-section" style="display:none">
+      <div class="sidebar-title">EVENT LOG</div>
+      <div class="event-list" id="event-list"></div>
+    </div>
+
     <div class="sidebar-section">
       <div class="sidebar-title">ADD COMBATANT</div>
       <div class="add-form">
@@ -670,7 +720,8 @@ button.sync-status { background: none; border: none; cursor: pointer; }
       <div class="shortcuts">
         <kbd>N</kbd> next turn · <kbd>P</kbd> previous<br>
         <kbd>Ctrl/⌘ Z</kbd> undo · <kbd>A</kbd> add<br>
-        In the amount box: <kbd>Enter</kbd> damage, <kbd>Shift Enter</kbd> heal
+        In the amount box: <kbd>Enter</kbd> damage, <kbd>Shift Enter</kbd> heal.<br>
+        Type <kbd>14 fire</kbd> to apply resistances.
       </div>
     </div>
 
@@ -856,7 +907,9 @@ button.sync-status { background: none; border: none; cursor: pointer; }
 <script src="auth.js?v=3"></script>
 <script src="spire-api.js?v=3"></script>
 <script src="spire-ui.js?v=2"></script>
-<script src="initiative-core.js?v=1"></script>
+<script src="initiative-core.js?v=2"></script>
+<script src="crucible-parser.js?v=2"></script>
+<script src="initiative-turns.js?v=1"></script>
 <script src="bestiary-merge.js?v=2"></script>
 <script src="encounter-schema.js?v=2"></script>
 <script>
@@ -951,7 +1004,7 @@ function sessionSnapshot() {
   return {
     v: 1, savedAt: Date.now(), unsynced,
     mode, round: state.round, activeIndex: state.activeIndex, combatants: state.combatants,
-    stagedWaves, stagedPicksByKey,
+    stagedWaves, stagedPicksByKey, events,
     // While a recovered draft is being exported, combatLog is temporarily
     // that draft's; the live one is parked in savedCombatLog.
     combatLog: serializeCombatLog(savedCombatLog !== null ? savedCombatLog : combatLog),
@@ -976,6 +1029,8 @@ function applySession(s) {
   state.activeIndex = Math.max(0, Math.min(parseInt(s.activeIndex, 10) || 0, state.combatants.length - 1));
   stagedWaves = Array.isArray(s.stagedWaves) ? s.stagedWaves : [];
   stagedPicksByKey = s.stagedPicksByKey || {};
+  events = Array.isArray(s.events) ? s.events.filter(e => e && e.t) : [];
+  resetPanel();
   combatLog = deserializeCombatLog(s.combatLog);
   currentDraftId = s.currentDraftId || null;
   window.encounterId = s.encounterId || null;
@@ -1009,7 +1064,7 @@ const undoStack = [];
 function pushUndo(label) {
   undoStack.push({ label, snap: JSON.stringify({
     round: state.round, activeIndex: state.activeIndex, combatants: state.combatants,
-    stagedWaves, log: serializeCombatLog(combatLog),
+    stagedWaves, events, log: serializeCombatLog(combatLog),
   }) });
   if (undoStack.length > 50) undoStack.shift();
   updateUndoButton();
@@ -1032,6 +1087,7 @@ function undo() {
   state.combatants = s.combatants;
   state.combatants.forEach(c => { if (notes.has(c.id)) c.playerNotes = notes.get(c.id); });
   stagedWaves = s.stagedWaves;
+  events = s.events;
   combatLog = deserializeCombatLog(s.log);
   notices = notices.filter(n => {
     const c = byId(n.combatantId);
@@ -1323,9 +1379,13 @@ function startCombat() {
   mode = 'combat';
   state.round = 1;
   state.combatants.sort(Core.compareInit);
-  state.combatants.forEach(c => { c.reactionUsed = false; });
+  state.combatants.forEach(c => { c.reactionUsed = false; delete c.res; });
   state.activeIndex = Math.max(0, state.combatants.findIndex(c => !Core.isOut(c)));
   initCombatLog();
+  events = [];
+  logEvent('Combat begins');
+  resetPanel();
+  kitLoadTried = false;
   currentDraftId = mintDraftId();
   clearUndo();
   updateModeUI();
@@ -1435,6 +1495,7 @@ function confirmCarryover() {
     if (!keepHp)   restoreFully(c);
     if (!keepCond) { c.conditions = []; c.condTimers = {}; }
     c.reactionUsed = false;
+    delete c.res;
   });
 
   // Clear enemies, reset round, go to lobby
@@ -1451,6 +1512,8 @@ function confirmCarryover() {
   stagedWaves = [];
   stagedPicksByKey = {};
   notices = [];
+  events = [];
+  resetPanel();
   selectedIds.clear();
   dismissReadAloud();
   checkWaveReminders();
@@ -1574,7 +1637,7 @@ function duplicateCombatant(id) {
   pushUndo('duplicate ' + c.name);
   const copy = Core.normalize({ ...c, id: uid(), hp: c.maxHp, tempHp: 0, dead: false,
     conditions: [], condTimers: {}, deathSaves: null, reactionUsed: false, playerNotes: [], notes: '',
-    characterId: undefined,
+    characterId: undefined, res: undefined,
     name: Core.nextNames(c.name.replace(/ \d+$/, ''), 1, names())[0] });
   Core.keepingActive(state, () => state.combatants.splice(state.combatants.indexOf(c) + 1, 0, copy));
   commit();
@@ -1804,6 +1867,7 @@ async function loadBestiary(){
       _BP.loading = false;
       return;
     }
+    if (r.status >= 500 || rc.status >= 500) throw new Error('bestiary unavailable');
     const imported = r.ok ? await r.json() : { monsters: [] };
     const custom   = rc.ok ? await rc.json() : [];
     // `encounters` is a newer endpoint — tolerate it being missing (e.g. before
@@ -2287,28 +2351,34 @@ function loadAllPicks(){
 // ═══════════════════════════════════════════════════════
 //  HP
 // ═══════════════════════════════════════════════════════
-// kind: 'dmg' | 'half' | 'heal'. One call = one undo step, however many targets.
-function changeHp(ids, amount, kind) {
+// kind: 'dmg' | 'half' | 'heal'. One call = one undo step, however many
+// targets. With a damage type, each stat block's resistances apply.
+function changeHp(ids, amount, kind, type) {
   const targets = ids.map(byId).filter(Boolean);
-  const amt = kind === 'half' ? Math.floor(amount / 2) : amount;
-  if (!targets.length || !(amt > 0)) return;
+  if (!targets.length || !(amount > 0)) return;
   const who = targets.length === 1 ? targets[0].name : targets.length + ' targets';
-  pushUndo(`${amt} ${kind === 'heal' ? 'healing' : 'damage'} to ${who}`);
+  pushUndo(`${amount} ${kind === 'heal' ? 'healing' : 'damage'} to ${who}`);
   targets.forEach(c => {
-    if (kind === 'heal') { Core.applyHeal(c, amt); return; }
-    const r = Core.applyDamage(c, amt);
-    if (r.concentrationDC && mode === 'combat') {
-      notices.push({ combatantId: c.id, dc: r.concentrationDC, undoDepth: undoStack.length });
+    if (kind === 'heal') {
+      const got = Core.applyHeal(c, amount);
+      if (got) logEvent(`${c.name} heals ${got}`);
+      return;
     }
+    const r = T.resolveDamage(monsterOf(c), [{ amount, type }], { half: kind === 'half' });
+    const note = r.notes.length ? ` (${r.notes.join(', ')})` : '';
+    logEvent(`${c.name} takes ${r.total}${type ? ' ' + type : ''}${note}`);
+    if (note) UI.toast(`${c.name} takes ${r.total}${note}`);
+    if (r.total) hurt(c, r.total, { types: [type] });
   });
   commit();
 }
 function quickHp(id, kind) {
   const inp = cardOf(id).querySelector('.quick-amt');
-  const typed = parseInt(inp.value, 10);
-  if (inp.value.trim() && !(typed > 0)) return;
+  const typed = inp.value.trim() ? T.parseAmount(inp.value) : { amount: 1, type: '' };
+  if (!typed || !typed.amount) { UI.toast('Type a number, or a number and a damage type like “14 fire”.', 'error'); return; }
+  if (typed.ambiguous && kind !== 'heal') { UI.toast('Which damage type? Type a few more letters.', 'error'); return; }
   inp.value = '';
-  changeHp([id], typed || 1, kind);
+  changeHp([id], typed.amount, kind, typed.type);
 }
 function restoreFully(c) {
   c.hp = c.maxHp; c.tempHp = 0; c.dead = false; c.deathSaves = { ok: 0, fail: 0 };
@@ -2332,6 +2402,7 @@ function resolveNotice(i, held) {
   if (held || !c) { renderNotices(); return; }
   pushUndo(c.name + ' loses concentration');
   Core.removeCondition(c, 'Concentration');
+  logEvent(`${c.name} loses concentration`);
   commit();
 }
 
@@ -2340,6 +2411,8 @@ const selectedIds = new Set();
 function renderBulkBar() {
   document.getElementById('bulk-bar').classList.toggle('hidden', selectedIds.size === 0);
   document.getElementById('bulk-count').textContent = selectedIds.size + ' selected';
+  document.getElementById('bulk-save').style.display = mode === 'combat' ? '' : 'none';
+  setHTML(document.getElementById('bulk-type'), '<option value="">any type</option>' + T.DAMAGE_TYPES.map(t => `<option>${t}</option>`).join(''));
   const sel = document.getElementById('bulk-cond');
   const all = STD_CONDITIONS.concat(state.customConditions);
   if (document.activeElement !== sel) {
@@ -2353,7 +2426,9 @@ function bulkHp(kind) {
   const amt = parseInt(inp.value, 10);
   if (!(amt > 0)) { inp.focus(); return; }
   inp.value = '';
-  changeHp([...selectedIds], amt, kind);
+  const type = document.getElementById('bulk-type');
+  changeHp([...selectedIds], amt, kind, type.value);
+  type.value = '';
 }
 function bulkCondition(sel) {
   const cond = sel.value;
@@ -2363,7 +2438,7 @@ function bulkCondition(sel) {
   pushUndo(`${cond} on ${selectedIds.size} targets`);
   selectedIds.forEach(id => {
     const c = byId(id);
-    if (c && !c.conditions.includes(cond)) c.conditions.push(cond);
+    if (c && !c.conditions.includes(cond)) { c.conditions.push(cond); logEvent(`${c.name}: ${cond}`); }
   });
   commit();
 }
@@ -2399,8 +2474,8 @@ function setDeathSave(id, kind, n) {
   if (!c) return;
   pushUndo(c.name + "'s death save");
   c.deathSaves[kind] = c.deathSaves[kind] === n ? n - 1 : n;
-  if (c.deathSaves.ok >= 3)   UI.toast(c.name + ' is stable', 'success');
-  if (c.deathSaves.fail >= 3) UI.toast(c.name + ' has died', 'error');
+  if (c.deathSaves.ok >= 3)   { UI.toast(c.name + ' is stable', 'success'); logEvent(c.name + ' is stable'); }
+  if (c.deathSaves.fail >= 3) { UI.toast(c.name + ' has died', 'error'); logEvent(c.name + ' has died'); }
   commit();
 }
 function toggleReaction(id) {
@@ -2420,6 +2495,7 @@ function toggleCondition(id, cond) {
   pushUndo(`${on ? 'remove' : 'add'} ${cond} (${c.name})`);
   if (on) Core.removeCondition(c, cond);
   else c.conditions.push(cond);
+  logEvent(on ? `${c.name} is no longer ${cond}` : `${c.name}: ${cond}`);
   commit();
 }
 function setConditionTimer(id, cond, raw) {
@@ -2449,17 +2525,27 @@ function removeCustomCondition(cond) {
 function nextTurn() {
   if (state.combatants.length === 0 || mode !== 'combat') return;
   pushUndo('next turn');
+  resetPanel();
+  T.endTurn(state.combatants[state.activeIndex]);
   const r = Core.step(state, 1);
+  const c = state.combatants[state.activeIndex];
+  const recharges = T.startTurn(c).map(x => {
+    const name = x.key.replace(/^\w+:/, '').replace(/\s*\(.*\)/, '');
+    return x.back ? `${name} recharged (rolled ${x.roll})` : `${name} did not recharge (rolled ${x.roll})`;
+  });
+  r.expired.forEach(e => logEvent(`${e.cond} ends on ${e.name}`));
+  recharges.forEach(x => logEvent(`${c.name}: ${x}`));
   if (r.newRound) checkWaveReminders();
   commit();
   revealActive();
-  const c = state.combatants[state.activeIndex];
-  if (r.expired.length) UI.toast(r.expired.map(e => `${e.cond} ends on ${e.name}`).join(' · '));
+  const said = r.expired.map(e => `${e.cond} ends on ${e.name}`).concat(recharges);
+  if (said.length) UI.toast(said.join(' · '));
   else if (c.type === 'pc' && c.hp === 0 && c.deathSaves.ok < 3 && c.deathSaves.fail < 3) UI.toast(`${c.name} rolls a death save`);
 }
 function prevTurn() {
   if (state.combatants.length === 0 || mode !== 'combat') return;
   pushUndo('previous turn');
+  resetPanel();
   if (!Core.step(state, -1).moved) { undoStack.pop(); updateUndoButton(); return; }
   checkWaveReminders();
   commit();
@@ -2467,7 +2553,10 @@ function prevTurn() {
 }
 function revealActive() {
   const c = state.combatants[state.activeIndex];
-  if (c) cardOf(c.id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (!c) return;
+  // On a phone the panel scrolls with the page, so go to it for a monster.
+  const phone = getComputedStyle(panelEl).position !== 'sticky';
+  (phone && c.type === 'enemy' ? panelEl : cardOf(c.id))?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 // Who acts after the current turn (null when nobody else can).
 function onDeck() {
@@ -2571,6 +2660,8 @@ function render() {
   ).join(''));
   renderNotices();
   renderBulkBar();
+  renderEvents();
+  renderPanel();
 }
 
 // Write innerHTML only when the markup really changed.
@@ -2619,9 +2710,9 @@ function buildCard(c) {
       <div class="ac-badge"><small>AC</small><span class="ac-val"></span></div>
       <div class="card-actions">
         <button type="button" class="react-btn" data-act="reaction">React</button>
-        ${c.type === 'enemy' ? '<button type="button" class="reveal-btn" data-act="reveal"></button>' : ''}
+        ${c.type === 'enemy' ? '<button type="button" class="react-btn run-btn" data-act="run" title="Attack or use an ability out of turn">Act</button><button type="button" class="reveal-btn" data-act="reveal"></button>' : ''}
         <button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="dmg" title="Damage (Enter)" aria-label="Damage ${n}">−</button>
-        <input class="quick-amt" type="number" min="1" placeholder="1" aria-label="Damage or healing amount for ${n}" title="Enter = damage, Shift+Enter = heal">
+        <input class="quick-amt" type="text" autocomplete="off" placeholder="1" aria-label="Damage or healing amount for ${n}" title="Enter = damage, Shift+Enter = heal. “14 fire” applies resistances.">
         <button type="button" class="btn btn-ghost btn-icon btn-sm" data-act="heal" title="Heal (Shift+Enter)" aria-label="Heal ${n}">+</button>
         <button type="button" class="btn btn-red btn-icon btn-sm" data-act="remove" title="Remove" aria-label="Remove ${n}">✕</button>
       </div>
@@ -2689,7 +2780,9 @@ function updateCard(card, c, idx) {
     (dying ? `<span class="cond-chip is-saves">Death saves ✓${c.deathSaves.ok} ✗${c.deathSaves.fail}</span>` : '')
     + c.conditions.map(cond => `<span class="cond-chip">${escapeHtml(cond)}${c.condTimers[cond] ? ' · ' + c.condTimers[cond] : ''}</span>`).join(''));
 
-  const react = q('.react-btn');
+  const run = q('.run-btn');
+  if (run) run.style.display = inCombat ? '' : 'none';
+  const react = q('[data-act="reaction"]');
   react.style.display = inCombat ? '' : 'none';
   react.classList.toggle('is-used', c.reactionUsed);
   react.setAttribute('aria-pressed', String(c.reactionUsed));
@@ -2773,6 +2866,7 @@ listEl.addEventListener('click', e => {
   switch (btn.dataset.act) {
     case 'select':    if (btn.checked) selectedIds.add(id); else selectedIds.delete(id); render(); break;
     case 'reaction':  toggleReaction(id); break;
+    case 'run':       act = null; panelFolded = false; panelId = id === state.combatants[state.activeIndex]?.id ? null : id; renderPanel(); panelEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); break;
     case 'reveal':    toggleVisibility(id); break;
     case 'dmg':       quickHp(id, 'dmg'); break;
     case 'heal':      quickHp(id, 'heal'); break;
@@ -2849,6 +2943,615 @@ document.addEventListener('keydown', e => {
   if (k === 'n') nextTurn();
   else if (k === 'p') prevTurn();
   else if (k === 'a') { e.preventDefault(); document.getElementById('add-name').focus(); }
+});
+
+// ═══════════════════════════════════════════════════════
+//  EVENT LOG (blow by blow, DM only)
+// ═══════════════════════════════════════════════════════
+let events = [];   // [{ r: round, t: text }] — saved, undone and exported with the combat
+function logEvent(t) {
+  if (mode !== 'combat') return;
+  events.push({ r: state.round, t });
+  if (events.length > 500) events.shift();
+}
+function renderEvents() {
+  document.getElementById('events-section').style.display = mode === 'combat' ? '' : 'none';
+  let round = null;
+  setHTML(document.getElementById('event-list'), events.slice(-80).reverse().map(e => {
+    const head = e.r !== round ? `<div class="ev-round">Round ${e.r}</div>` : '';
+    round = e.r;
+    return `${head}<div class="ev">${escapeHtml(e.t)}</div>`;
+  }).join('') || '<div class="ev">Nothing has happened yet.</div>');
+}
+
+// ═══════════════════════════════════════════════════════
+//  TURN PANEL — run a monster from its stat block
+// ═══════════════════════════════════════════════════════
+// The rules live in initiative-turns.js. This part holds one half-finished
+// roll (`act`) and draws it; nothing touches the board until Apply, which is
+// a single undo step. Inputs write to `act` on every keystroke and the panel
+// is redrawn around them (renderPanel keeps focus and caret), so a poll or a
+// click elsewhere never loses typing.
+const T = MonsterTurns;
+const panelEl = document.getElementById('turn-panel');
+let panelId = null;        // a creature acting out of turn; null = whoever is active
+let act = null;            // see openAttack / openSave / openHeal / openText
+let panelFolded = false;
+let kitLoadTried = false;
+let lastCustomDc = '';
+const kits = new WeakMap();
+
+function monsterOf(c) { return c && c.type === 'enemy' ? findCombatantStatblock(c) : null; }
+function kitOf(c) {
+  const m = monsterOf(c);
+  if (!m) return null;
+  if (!kits.has(m)) kits.set(m, T.buildKit(m));
+  return kits.get(m);
+}
+function itemOf(c, key) {
+  for (const g of (kitOf(c) || { groups: [] }).groups) for (const it of g.items) if (it.key === key) return it;
+  return null;
+}
+function panelSubject() {
+  if (mode !== 'combat') return null;
+  return (panelId !== null && byId(panelId)) || state.combatants[state.activeIndex] || null;
+}
+function resetPanel() { act = null; panelId = null; }
+const signed = n => (n >= 0 ? '+' : '−') + Math.abs(n);
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const listNames = a => a.length < 3 ? a.join(' and ') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+
+// The panel needs stat blocks; fetch them once when a fight has monsters.
+function ensureKits() {
+  if (kitLoadTried || _BP.loaded || _BP.loading || mode !== 'combat') return;
+  if (!state.combatants.some(c => c.bestiaryId)) return;
+  kitLoadTried = true;
+  ensureBestiary().then(render);
+}
+function retryKits() { kitLoadTried = false; ensureKits(); render(); }
+
+// Hand-typed "Goblin 2" → the bestiary's Goblin.
+async function linkStatblock(id) {
+  if (!(await ensureBestiary())) { UI.toast('Could not load the bestiary. Try again.', 'error'); return; }
+  const c = byId(id);
+  if (!c) return;
+  const base = c.name.replace(/\s+\d+$/, '').trim().toLowerCase();
+  const m = _BP.monsters.find(x => (x.name || '').trim().toLowerCase() === base);
+  if (!m) { UI.toast(`No “${c.name.replace(/\s+\d+$/, '')}” in the bestiary. Rename them to match a monster there.`, 'error'); return; }
+  pushUndo('link stat block to ' + c.name);
+  c.bestiaryId = m.id;
+  cardOf(c.id)?.remove();   // cards decide at build time whether they have a stat block
+  commit();
+}
+
+// ── Damage, shared by the panel, the cards and the group bar ──
+// Mutates c and logs. The caller has already pushed undo and will commit.
+function hurt(c, amount, opts = {}) {
+  const m = monsterOf(c);
+  if (opts.types && opts.types.length && mode === 'combat' && amount > 0) {
+    const took = T.resources(c).took;
+    opts.types.forEach(t => { if (t && !took.includes(t)) took.push(t); });
+  }
+  const r = Core.applyDamage(c, amount, opts.crit);
+  if (r.concentrationDC && mode === 'combat') {
+    notices.push({ combatantId: c.id, dc: r.concentrationDC, undoDepth: undoStack.length });
+  }
+  if (r.downed) {
+    logEvent(c.type === 'pc' ? `${c.name} drops to 0 HP` : `${c.name} is defeated`);
+    const regen = m && kitOf(c).regeneration;
+    if (regen) UI.toast(`${c.name} has regeneration — heal them if they should get back up`);
+  }
+  return r;
+}
+
+// ── Opening a roll ──
+function foes(src) {
+  const side = src ? src.type : 'pc';
+  return state.combatants.filter(c => c !== src && !Core.isOut(c))
+    .sort((a, b) => (a.type === side) - (b.type === side));
+}
+function openItem(c, it) {
+  if (it.kind === 'attack') openAttack(c, it, it);
+  else if (it.kind === 'save') openSave(c, it);
+  else if (it.kind === 'heal') openHeal(c, it);
+  else if (it.kind === 'multi') openMulti(c, it);
+  else act = { type: 'text', src: c.id, key: it.key };
+}
+// Multiattacks (and "makes one Bite attack" legendary actions) hand over to
+// the next attack still owed.
+function openMulti(c, it) {
+  const kit = kitOf(c), did = T.resources(c).did;
+  const attacks = kit.groups.flatMap(g => g.items).filter(i => i.kind === 'attack');
+  const own = it.group === 'action';
+  const step = it.plan.find(s => !own || s.names.reduce((n, x) => n + (did[x] || 0), 0) < s.count) || it.plan[0];
+  const choices = step.names.map(n => attacks.find(a => a.name === n)).filter(Boolean);
+  if (!choices.length) { act = { type: 'text', src: c.id, key: it.key }; return; }
+  openAttack(c, choices[0], own ? choices[0] : it);
+  act.choices = choices.map(a => a.key);
+  act.multi = it.key;
+  act.swings = own ? 0 : step.count;
+}
+function openAttack(c, it, payer) {
+  act = { type: 'attack', src: c.id, key: it.key, payer: payer.key, mode: null, tgt: null, last: '' };
+}
+function openSave(c, it) {
+  act = {
+    type: 'save', src: c ? c.id : null, key: it ? it.key : null,
+    name: it ? it.label : '', ability: it ? it.ability : 'dex', dc: it ? String(it.dc || '') : lastCustomDc,
+    half: it ? it.half : true, auto: !!(it && it.auto),
+    cond: it && it.condition ? stdCondition(it.condition) : '', condOn: true,
+    parts: it ? rollSaveParts(it) : [{ type: '', amount: '', when: '', on: true }],
+    rows: [],
+  };
+  if (!it) [...selectedIds].forEach(addSaveRow);
+}
+const rollSaveParts = it => T.rollParts(it.damage).map(p => ({ ...p, amount: String(p.base) }));
+function openHeal(c, it) {
+  const h = it.heal;
+  act = { type: 'heal', src: c.id, key: it.key, temp: !!h.temp, tgts: h.target === 'self' ? [c.id] : [],
+    amount: String(h.dice ? T.rollDice(h.dice) + (h.mod || 0) : h.flat || 0) };
+}
+function stdCondition(x) {
+  return STD_CONDITIONS.find(s => s.toLowerCase() === String(x).toLowerCase()) || cap(String(x));
+}
+
+// ── Attack ──
+function rollAttackOn(id) {
+  const src = byId(act.src), it = itemOf(src, act.key), t = byId(id);
+  if (!it || !t) return;
+  const auto = T.attackMode(src, t, it.range);
+  const r = T.rollD20(act.mode === null ? auto.mode : act.mode);
+  const base = it.damage.length ? it.damage : [{ dice: null, mod: 0, type: 'untyped' }];
+  Object.assign(act, { tgt: id, d20: String(r.d20), dropped: r.dropped, override: null, scale: '',
+    parts: T.rollParts(base).map(p => ({ ...p, typed: null })),
+    condOn: it.riderSure });
+}
+function attackState() {
+  const src = byId(act.src), it = itemOf(src, act.key), t = byId(act.tgt);
+  if (!it || !t) return null;
+  const auto = T.attackMode(src, t, it.range);
+  const d20 = parseInt(act.d20, 10);
+  const known = d20 >= 1 && d20 <= 20;
+  const result = act.override || (known ? T.attackResult(d20, it.toHit, t.ac, auto.autoCrit) : null);
+  const crit = result === 'crit';
+  const parts = act.parts.map(p => ({ ...p, amount: p.typed !== null ? p.typed : String(p.base + (crit ? p.crit : 0)) }));
+  const dmg = T.resolveDamage(monsterOf(t), parts.filter(p => p.on), { scale: act.scale === '' ? null : +act.scale });
+  return { src, it, t, auto, d20, known, result, crit, parts, dmg };
+}
+function payFor(src, key) {
+  const it = key && itemOf(src, key);
+  if (it) T.spend(src, it);
+}
+function applyAttack() {
+  const s = attackState();
+  if (!s || !s.result) return;
+  const { src, it, t } = s, hit = s.result !== 'miss';
+  pushUndo(`${src.name}'s ${it.label} on ${t.name}`);
+  payFor(src, act.payer);
+  if (act.payer && itemOf(src, act.payer)?.kind !== 'attack') act.payer = null;   // a legendary action is paid once
+  const did = T.resources(src).did;
+  if (state.combatants[state.activeIndex] === src) did[it.name] = (did[it.name] || 0) + 1;
+  let line = `${src.name}: ${it.label} ${hit ? (s.crit ? 'critically hits' : 'hits') : 'misses'} ${t.name}`;
+  if (hit) {
+    line += s.dmg.total ? ` for ${s.dmg.total}` : ', no damage';
+    if (s.dmg.notes.length) line += ` (${s.dmg.notes.join(', ')})`;
+  }
+  const cond = hit && it.rider && act.condOn ? stdCondition(it.rider.condition) : '';
+  if (cond) line += `, ${cond.toLowerCase()}`;
+  logEvent(line);
+  if (hit) {
+    if (cond && !t.conditions.includes(cond)) t.conditions.push(cond);
+    if (s.dmg.total) hurt(t, s.dmg.total, { crit: s.crit, types: s.parts.filter(p => p.on && +p.amount > 0).map(p => p.type) });
+  }
+  const { mode: m, choices, multi } = act, swings = act.swings ? act.swings - 1 : 0;
+  // Ready the next swing: same attack, or the next one the multiattack owes.
+  const plan = multi && itemOf(src, multi);
+  if (plan && plan.group !== 'action' && !swings) act = null;
+  else if (plan && plan.group === 'action') {
+    if (owed(src, plan)) openMulti(src, plan); else act = null;
+  } else Object.assign(act, { tgt: null, swings, choices, multi });
+  if (act) { act.mode = m; act.last = line; }
+  else UI.toast(line);
+  commit();
+}
+function owed(c, it) {
+  const did = T.resources(c).did;
+  return it.plan.reduce((n, s) => n + Math.max(0, s.count - s.names.reduce((k, x) => k + (did[x] || 0), 0)), 0);
+}
+
+// ── Saving throws ──
+function addSaveRow(id) {
+  const c = byId(id);
+  if (!c || act.rows.some(r => r.id === c.id)) return;
+  const kit = kitOf(c), sm = T.saveMode(c, act.ability);
+  const custom = !act.key;
+  const lucky = custom && kit && kit.magicResistance;
+  const row = { id: c.id, d20: null, typed: '', override: null, scale: '', why: '' };
+  if (kit && T.saveBonus(monsterOf(c), act.ability) !== null) {
+    row.d20 = T.rollD20(sm.mode + (lucky ? 1 : 0)).d20;
+    if (lucky) row.why = 'Magic Resistance: rolled with advantage';
+  }
+  act.rows.push(row);
+}
+function saveRowState(row) {
+  const c = byId(row.id), m = monsterOf(c), sm = T.saveMode(c, act.ability);
+  const bonus = T.saveBonus(m, act.ability);
+  const total = row.d20 !== null && bonus !== null ? row.d20 + bonus : parseInt(row.typed, 10);
+  const dc = parseInt(act.dc, 10);
+  let result = row.override;
+  if (!result) {
+    if (act.auto || sm.autoFail) result = 'fail';
+    else if (Number.isFinite(total) && dc > 0) result = total >= dc ? 'save' : 'fail';
+  }
+  const parts = act.parts.filter(p => p.on);
+  let dmg = { total: 0, notes: [] };
+  if (result === 'fail' || (result === 'save' && act.half)) {
+    dmg = T.resolveDamage(m, parts, { half: result === 'save', scale: row.scale === '' ? null : +row.scale });
+  }
+  const condHits = result === 'fail' && act.cond && act.condOn;
+  const immune = condHits && T.immuneTo(m, act.cond);
+  const kit = kitOf(c);
+  const lr = kit ? kit.legendaryResistance - T.resources(c).resist : 0;
+  return { c, m, total, bonus, result, dmg, cond: condHits && !immune ? act.cond : '', immune, lr,
+    why: [sm.autoFail && !row.override ? `${sm.autoFail}: fails automatically` : sm.mode < 0 ? 'restrained: disadvantage' : '', row.why].filter(Boolean) };
+}
+function applySave() {
+  const rows = act.rows.map(r => ({ row: r, ...saveRowState(r) }));
+  if (!rows.length || rows.some(r => !r.result)) return;
+  const src = byId(act.src), name = act.name.trim() || 'Area effect';
+  pushUndo(`${name} on ${rows.length} target${rows.length === 1 ? '' : 's'}`);
+  if (src) payFor(src, act.key); else lastCustomDc = act.dc;
+  const types = act.parts.filter(p => p.on && +p.amount > 0).map(p => p.type);
+  logEvent(`${src ? src.name + ': ' : ''}${name}${act.auto ? '' : ` (DC ${act.dc} ${act.ability.toUpperCase()})`}`);
+  rows.forEach(r => {
+    const bits = [r.row.lr ? 'uses Legendary Resistance' : act.auto ? 'is hit' : r.result === 'fail' ? 'fails' : r.result === 'save' ? 'saves' : 'is unaffected'];
+    if (r.row.lr) T.resources(r.c).resist++;
+    if (r.dmg.total) bits.push(`takes ${r.dmg.total}` + (r.dmg.notes.length ? ` (${r.dmg.notes.join(', ')})` : ''));
+    if (r.cond) bits.push(r.cond.toLowerCase());
+    logEvent(`${r.c.name} ${bits.join(', ')}`);
+    if (r.cond && !r.c.conditions.includes(r.cond)) r.c.conditions.push(r.cond);
+    if (r.dmg.total) hurt(r.c, r.dmg.total, { types });
+  });
+  UI.toast(`${name}: ${rows.filter(r => r.result === 'fail').length} of ${rows.length} failed`);
+  act = null;
+  commit();
+}
+
+function applyHealAct() {
+  const src = byId(act.src), it = itemOf(src, act.key), amt = parseInt(act.amount, 10);
+  const tgts = act.tgts.map(byId).filter(Boolean);
+  if (!it || !tgts.length || !(amt > 0)) return;
+  pushUndo(`${src.name}'s ${it.label}`);
+  payFor(src, act.key);
+  tgts.forEach(c => {
+    if (act.temp) c.tempHp = Math.max(c.tempHp || 0, amt);   // temp HP never stacks
+    else Core.applyHeal(c, amt);
+  });
+  logEvent(`${src.name}: ${it.label} — ${listNames(tgts.map(c => c.name))} ${tgts.length === 1 ? 'gains' : 'gain'} ${amt} ${act.temp ? 'temp HP' : 'HP'}`);
+  act = null;
+  commit();
+}
+function applyText() {
+  const src = byId(act.src), it = itemOf(src, act.key);
+  if (!it) return;
+  pushUndo(`${src.name} uses ${it.label}`);
+  payFor(src, act.key);
+  logEvent(`${src.name} uses ${it.label}`);
+  act = null;
+  commit();
+}
+function applyRegen(c) {
+  const regen = kitOf(c).regeneration;
+  pushUndo(`${c.name} regenerates`);
+  const got = Core.applyHeal(c, regen.amount);
+  T.resources(c).regenDone = state.round;
+  logEvent(`${c.name} regenerates ${got} HP`);
+  commit();
+}
+
+// ── Drawing ──
+const DICE = p => (p.dice || '') + (p.mod ? (p.dice ? signed(p.mod) : p.mod) : '');
+function itemHint(it) {
+  if (it.kind === 'attack') return [signed(it.toHit), it.damage.filter(d => !d.when).map(DICE).join(' + ')].filter(Boolean).join(' · ');
+  if (it.kind === 'save') return it.auto ? it.damage.filter(d => !d.when).map(DICE).join(' + ') : `DC ${it.dc || '?'} ${it.ability.toUpperCase()}`;
+  if (it.kind === 'multi') return it.plan.map(s => `${s.count}× ${s.names.map(n => n.replace(/\s*\(.*\)/, '')).join('/')}`).join(', ');
+  if (it.kind === 'heal') return it.heal.temp ? 'temp HP' : 'healing';
+  return '';
+}
+function itemButton(c, it, kit) {
+  const left = T.usesLeft(c, it);
+  const broke = it.group === 'legendary' && T.resources(c).legendary + it.cost > kit.legendaryMax;
+  const spent = left <= 0 || broke || (it.group === 'reaction' && c.reactionUsed);
+  const meta = [itemHint(it)];
+  if (it.cost > 1) meta.push(`costs ${it.cost}`);
+  if (it.limit) meta.push(left <= 0 ? (it.limit.type === 'recharge' ? `recharges on ${it.limit.min}+` : 'used')
+    : it.limit.type === 'recharge' ? 'ready' : `${left} left`);
+  return `<button type="button" class="tp-item${spent ? ' is-spent' : ''}${act && (act.key === it.key || act.multi === it.key) ? ' is-on' : ''}" data-p="item" data-v="${escapeHtml(it.key)}" title="${escapeHtml(it.body.slice(0, 600))}">
+    <b>${escapeHtml(it.label)}</b>${meta.filter(Boolean).length ? `<small>${escapeHtml(meta.filter(Boolean).join(' · '))}</small>` : ''}</button>`;
+}
+function pips(label, max, used, action) {
+  return `<span class="tp-pips">${label} ${Array.from({ length: max }, (_, i) =>
+    `<button type="button" class="tp-pip${i < max - used ? ' on' : ''}" data-p="${action}" data-v="${i}" aria-label="${label}: ${max - used} of ${max} left. Set to ${i + 1 === max - used ? i : i + 1}"></button>`).join('')}</span>`;
+}
+const chip = (action, v, label, on, small) =>
+  `<button type="button" class="tp-chip${on ? ' is-on' : ''}" data-p="${action}" data-v="${escapeHtml(String(v))}" aria-pressed="${!!on}">${escapeHtml(label)}${small ? ` <small>${escapeHtml(small)}</small>` : ''}</button>`;
+const box = (key, v, label, extra = '') =>
+  `<input class="tp-in" type="text" inputmode="numeric" autocomplete="off" data-m="${escapeHtml(key)}" value="${escapeHtml(String(v))}" aria-label="${escapeHtml(label)}" ${extra}>`;
+const pick = (key, v, options, label) =>
+  `<select data-m="${escapeHtml(key)}" aria-label="${escapeHtml(label)}">${options.map(([val, text]) =>
+    `<option value="${escapeHtml(val)}"${String(val) === String(v) ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('')}</select>`;
+const SCALES = [['', 'auto'], ['1', 'full'], ['0.5', 'half'], ['0', 'none'], ['2', 'double']];
+const closeBtn = '<button type="button" class="btn btn-ghost btn-sm" data-p="close">Cancel</button>';
+
+// Damage that only sometimes applies is a button until it is switched on.
+function partsHTML(parts, key) {
+  const main = parts.map((p, i) => p.on ? `<span>${box(key + ':' + i, p.amount, p.type + ' damage')} ${escapeHtml(p.type === 'untyped' ? '' : p.type)}</span>` : '').filter(Boolean).join(' + ');
+  const maybe = parts.map((p, i) => p.when ? chip('part', i, `${p.when === 'instead' ? 'or' : '+'} ${p.amount} ${p.type === 'untyped' ? '' : p.type}`, p.on, 'if it applies') : '').join('');
+  return main + maybe;
+}
+function attackHTML() {
+  const src = byId(act.src), it = itemOf(src, act.key);
+  if (!it) return '';
+  const targets = foes(src);
+  const s = act.tgt !== null ? attackState() : null;
+  const modes = [['', 'Auto'], ['1', 'Advantage'], ['0', 'Normal'], ['-1', 'Disadvantage']];
+  let html = `<div class="tp-row"><b class="tp-name">${escapeHtml(it.label)}</b>`
+    + (act.choices && act.choices.length > 1 ? act.choices.map(k => { const a = itemOf(src, k); return chip('swap', k, a.label, k === act.key, itemHint(a)); }).join('') : `<span class="tp-dim">${escapeHtml(itemHint(it))}</span>`)
+    + `<span class="tp-gap"></span>${pick('mode', act.mode === null ? '' : act.mode, modes, 'Advantage')}${closeBtn}</div>`;
+  if (act.last) html += `<div class="tp-last">✓ ${escapeHtml(act.last)}</div>`;
+  html += `<div class="tp-row"><span class="tp-dim">${s ? 'Target' : 'Pick a target'}</span>${targets.map(t => chip('target', t.id, t.name, t.id === act.tgt, 'AC ' + t.ac)).join('')}</div>`;
+  if (!s) return html;
+  const seg = ['miss', 'hit', 'crit'].map(r => chip('result', r, cap(r), s.result === r)).join('');
+  html += `<div class="tp-row"><span class="tp-dim">d20</span>${box('d20', act.d20, 'd20 roll')}
+      <span>${act.dropped !== null ? `<span class="tp-dim">(dropped ${act.dropped})</span> ` : ''}${signed(it.toHit)} = <b>${s.known ? s.d20 + it.toHit : '?'}</b> vs AC ${s.t.ac}</span>${seg}
+      <button type="button" class="btn btn-ghost btn-sm" data-p="reroll">🎲 Reroll</button></div>`;
+  if (s.auto.why.length) html += `<div class="tp-dim">${escapeHtml(cap(s.auto.why.join(', ')))}${s.auto.autoCrit ? ' — a hit from within 5 ft is a critical' : ''}</div>`;
+  if (s.result && s.result !== 'miss') {
+    html += `<div class="tp-row"><span class="tp-dim">Damage</span>${partsHTML(s.parts, 'dmg')}
+      ${pick('scale', act.scale, SCALES, 'Damage taken')}</div>`;
+    if (it.rider) {
+      const need = it.rider.saveAbility && it.rider.condition !== 'grappled' ? ` (if they fail${it.rider.saveDc ? ` DC ${it.rider.saveDc}` : ''} ${it.rider.saveAbility.toUpperCase()})`
+        : it.rider.saveDc ? ` (escape DC ${it.rider.saveDc})` : '';
+      html += `<label class="tp-check"><input type="checkbox" data-m="condOn" ${act.condOn ? 'checked' : ''}> ${escapeHtml(stdCondition(it.rider.condition) + need)}</label>`;
+    }
+  }
+  const label = !s.result ? 'Enter the d20' : s.result === 'miss' ? 'Miss — next' : `Apply ${s.dmg.total} to ${s.t.name}`;
+  html += `<div class="tp-row"><button type="button" class="btn btn-red" data-p="apply" ${s.result ? '' : 'disabled'}>${escapeHtml(label)}</button>
+    ${s.result !== 'miss' && s.dmg.notes.length ? `<span class="tp-warn">${escapeHtml(cap(s.dmg.notes.join(', ')))}</span>` : ''}</div>`;
+  return html;
+}
+
+function saveHTML() {
+  const custom = !act.key;
+  const src = byId(act.src);
+  const types = [['', 'any type']].concat(T.DAMAGE_TYPES.map(t => [t, t]));
+  let html = `<div class="tp-row">${custom
+      ? `<input class="tp-in tp-wide" type="text" data-m="name" value="${escapeHtml(act.name)}" maxlength="40" placeholder="Fireball…" aria-label="Name of the effect">`
+      : `<b class="tp-name">${escapeHtml(act.name)}</b>`}
+    ${act.auto ? '' : `<span class="tp-dim">DC</span>${box('dc', act.dc, 'Save DC')}${pick('ability', act.ability, T.ABILITIES.map(a => [a, a.toUpperCase()]), 'Saving throw')}`}
+    <span class="tp-gap"></span>${closeBtn}</div>`;
+  if (act.parts.length) {
+    html += `<div class="tp-row"><span class="tp-dim">Damage</span>${custom
+      ? box('amt:0', act.parts[0].amount, 'Damage amount', 'placeholder="28 or 8d6" style="width:86px"') + pick('type:0', act.parts[0].type, types, 'Damage type')
+      : partsHTML(act.parts, 'amt')}
+      ${act.auto ? '' : `<label class="tp-check"><input type="checkbox" data-m="half" ${act.half ? 'checked' : ''}> half on a save</label>`}
+      ${custom ? '' : '<button type="button" class="btn btn-ghost btn-sm" data-p="reroll">🎲 Reroll</button>'}</div>`;
+  }
+  if (custom) {
+    html += `<div class="tp-row"><span class="tp-dim">On a failure</span>${pick('cond', act.cond, [['', 'no condition']].concat(STD_CONDITIONS.concat(state.customConditions).map(x => [x, x])), 'Condition on a failure')}</div>`;
+  } else if (act.cond) {
+    html += `<label class="tp-check"><input type="checkbox" data-m="condOn" ${act.condOn ? 'checked' : ''}> ${escapeHtml(act.cond)} on a failure</label>`;
+  }
+  const targets = foes(src);
+  html += `<div class="tp-row"><span class="tp-dim">Who is in it?</span>${targets.map(t => chip('row', t.id, t.name, act.rows.some(r => r.id === t.id))).join('')}
+    ${chip('rows', src ? 'pc' : 'enemy', src ? 'All PCs' : 'All enemies', false)}</div>`;
+  const waiting = [];
+  html += act.rows.map(row => {
+    const s = saveRowState(row);
+    if (!s.result) waiting.push(s.c.name);
+    const roll = act.auto ? '' : row.d20 !== null && s.bonus !== null
+      ? `<button type="button" class="tp-chip" data-p="rerollrow" data-v="${row.id}" title="Roll again">🎲 ${row.d20} ${signed(s.bonus)} = ${s.total}</button>`
+      : box('in:' + row.id, row.typed, `${s.c.name}'s saving throw total`, 'placeholder="total"');
+    const out = s.result ? [act.parts.length ? `${s.dmg.total} damage` : '', s.cond, s.immune ? `immune to ${act.cond}` : '', ...s.dmg.notes].filter(Boolean).join(' · ') : '';
+    return `<div class="tp-row tp-target"><b>${escapeHtml(s.c.name)}</b>${roll}
+      ${(act.auto ? [['fail', 'Hit'], ['none', 'None']] : [['fail', 'Fail'], ['save', 'Save'], ['none', 'None']]).map(([r, l]) => chip('rowres', row.id + ':' + r, l, s.result === r)).join('')}
+      ${act.parts.length ? pick('rowscale:' + row.id, row.scale, SCALES, `Damage ${s.c.name} takes`) : ''}
+      ${s.lr > 0 && (s.result === 'fail' || row.lr) && !act.auto ? chip('lr', row.id, 'Legendary Resistance', row.lr, `${s.lr} left`) : ''}
+      <span class="tp-dim">${escapeHtml(out)}${s.why.length ? ` <i>${escapeHtml(s.why.join(', '))}</i>` : ''}</span></div>`;
+  }).join('');
+  const noDc = !act.auto && !(parseInt(act.dc, 10) > 0) && waiting.length;
+  const label = !act.rows.length ? 'Pick targets' : noDc ? 'Enter the DC' : waiting.length ? `Waiting on ${listNames(waiting)}`
+    : `Apply to ${act.rows.length} target${act.rows.length === 1 ? '' : 's'}`;
+  return html + `<div class="tp-row"><button type="button" class="btn btn-red" data-p="apply" ${act.rows.length && !waiting.length ? '' : 'disabled'}>${escapeHtml(label)}</button></div>`;
+}
+
+function healHTML() {
+  const src = byId(act.src), it = itemOf(src, act.key);
+  if (!it) return '';
+  const all = [src].concat(state.combatants.filter(c => c !== src && c.type === src.type));
+  return `<div class="tp-row"><b class="tp-name">${escapeHtml(it.label)}</b>${box('amount', act.amount, 'Amount')}<span>${act.temp ? 'temp HP' : 'healing'}</span><span class="tp-gap"></span>${closeBtn}</div>
+    <div class="tp-row">${all.map(c => chip('healtgt', c.id, c.name, act.tgts.includes(c.id))).join('')}</div>
+    <div class="tp-row"><button type="button" class="btn btn-green" data-p="apply" ${act.tgts.length && parseInt(act.amount, 10) > 0 ? '' : 'disabled'}>Apply</button></div>`;
+}
+function textHTML() {
+  const it = itemOf(byId(act.src), act.key);
+  if (!it) return '';
+  return `<div class="tp-row"><b class="tp-name">${escapeHtml(it.label)}</b><span class="tp-gap"></span>${closeBtn}</div>
+    <div class="tp-row"><button type="button" class="btn btn-red" data-p="apply">Mark as used</button>
+    <button type="button" class="btn btn-ghost btn-sm" data-p="custom">Group save…</button></div>`;
+}
+
+function panelHTML(c) {
+  const active = state.combatants[state.activeIndex] === c;
+  const kit = kitOf(c), res = T.resources(c);
+  let html = `<div class="tp-head"><b>${escapeHtml(c.name)}</b><span class="tp-dim">${active ? 'taking their turn' : 'acting out of turn'}</span>`;
+  if (kit) {
+    const m = monsterOf(c);
+    if (m.speedText) html += `<span class="tp-dim">Speed ${escapeHtml(m.speedText)}</span>`;
+    if (kit.legendaryMax) html += pips('Legendary actions', kit.legendaryMax, Math.min(kit.legendaryMax, res.legendary), 'pip-legendary');
+    if (kit.legendaryResistance) html += pips('Legendary resistance', kit.legendaryResistance, Math.min(kit.legendaryResistance, res.resist), 'pip-resist');
+  }
+  html += `<span class="tp-gap"></span>${active ? '' : '<button type="button" class="btn btn-ghost btn-sm" data-p="back">Back to current turn</button>'}
+    <button type="button" class="btn btn-ghost btn-sm" data-p="custom" title="Fireball, traps, anything with a saving throw">Group save…</button>
+    <button type="button" class="btn btn-ghost btn-sm" data-p="fold" aria-expanded="${!panelFolded}">${panelFolded ? '▸ Show' : '▾ Hide'}</button></div>`;
+
+  // Anyone who may act between turns, so legendary actions aren't forgotten.
+  const between = state.combatants.filter(x => x !== c && !Core.isOut(x) && x !== state.combatants[state.activeIndex]).map(x => {
+    const k = kitOf(x);
+    if (!k) return '';
+    const left = k.legendaryMax - T.resources(x).legendary;
+    const villain = k.groups.find(g => g.key === 'villain');
+    const vLeft = villain ? villain.items.filter(i => T.usesLeft(x, i) > 0).length : 0;
+    const bits = [left > 0 ? `${left} legendary` : '', vLeft ? `${vLeft} villain` : ''].filter(Boolean).join(', ');
+    return bits ? chip('switch', x.id, x.name, false, bits) : '';
+  }).join('');
+  if (between) html += `<div class="tp-row"><span class="tp-dim">Can act after this turn</span>${between}</div>`;
+  if (panelFolded) return html;
+
+  if (c.type === 'enemy' && !kit) {
+    html += !c.bestiaryId ? `<div class="tp-row"><span class="tp-dim">Added by hand, so there is no stat block.</span><button type="button" class="btn btn-ghost btn-sm" data-p="link">Find it in the bestiary</button></div>`
+      : _BP.loading ? '<div class="tp-dim">Loading the stat block…</div>'
+      : !_BP.loaded ? '<div class="tp-row"><span class="tp-warn">Could not load the bestiary.</span><button type="button" class="btn btn-ghost btn-sm" data-p="retry">Try again</button></div>'
+      : '<div class="tp-dim">This monster is no longer in the bestiary.</div>';
+  }
+  if (kit) {
+    const regen = kit.regeneration;
+    if (active && regen && c.hp < c.maxHp && res.regenDone !== state.round) {
+      const stop = regen.suppressedBy.filter(t => res.took.includes(t));
+      html += `<div class="tp-row"><span class="${stop.length ? 'tp-warn' : ''}">Regeneration ${regen.amount}${stop.length ? ` — took ${stop.join(' and ')} damage, so it should not work this turn` : ''}</span>
+        <button type="button" class="btn btn-green btn-sm" data-p="regen">Heal ${regen.amount}</button></div>`;
+    }
+    const multi = active && (kit.groups.find(g => g.key === 'action')?.items || []).find(i => i.kind === 'multi');
+    if (multi && Object.keys(res.did).length) {
+      html += `<div class="tp-dim">Multiattack: ${multi.plan.map(s => {
+        const n = s.names.reduce((k, x) => k + (res.did[x] || 0), 0);
+        return `${escapeHtml(s.names.join('/'))} ${Math.min(n, s.count)}/${s.count}${n >= s.count ? ' ✓' : ''}`;
+      }).join(' · ')}</div>`;
+    }
+    // Its legendary actions happen on other turns; its normal ones mostly on its own.
+    const order = active ? kit.groups.filter(g => g.key !== 'legendary' && g.key !== 'villain')
+      : ['legendary', 'villain', 'reaction', 'action', 'bonus'].map(k => kit.groups.find(g => g.key === k)).filter(Boolean);
+    html += order.map(g => `<div class="tp-group"><span class="tp-dim">${g.label}</span>${g.items.map(it => itemButton(c, it, kit)).join('')}</div>`).join('');
+  }
+  if (act) {
+    const it = act.key && itemOf(byId(act.src), act.key);
+    const spentItem = it && T.usesLeft(byId(act.src), it) <= 0;
+    html += `<div class="tp-act">${{ attack: attackHTML, save: saveHTML, heal: healHTML, text: textHTML }[act.type]()}
+      ${spentItem ? '<div class="tp-row"><span class="tp-warn">Already spent.</span><button type="button" class="btn btn-ghost btn-sm" data-p="restore">Make it available again</button></div>' : ''}
+      ${it && it.body ? `<details class="tp-body" ${act.type === 'text' ? 'open' : ''}><summary>Full text</summary>${escapeHtml(it.body)}</details>` : ''}</div>`;
+  }
+  return html;
+}
+
+function renderPanel() {
+  ensureKits();
+  const c = panelSubject();
+  // Drop a half-made roll whose creatures have left the board.
+  if (act) {
+    if (act.src !== null && !byId(act.src)) act = null;
+    else if (act.type === 'attack' && act.tgt !== null && !byId(act.tgt)) act.tgt = null;
+    else if (act.rows) act.rows = act.rows.filter(r => byId(r.id));
+    else if (act.tgts) act.tgts = act.tgts.filter(byId);
+  }
+  panelEl.classList.toggle('hidden', !c);
+  if (!c) { act = null; setHTML(panelEl, ''); return; }
+  panelEl.classList.toggle('is-enemy', c.type === 'enemy');
+  const f = panelEl.contains(document.activeElement) ? document.activeElement : null;
+  const key = f && f.dataset.m, caret = key && f.type === 'text' ? [f.selectionStart, f.selectionEnd] : null;
+  const fp = f && f.dataset.p ? [f.dataset.p, f.dataset.v] : null;
+  const top = panelEl.scrollTop;
+  const before = panelEl._html;
+  setHTML(panelEl, panelHTML(c));
+  if (before !== panelEl._html) {
+    panelEl.scrollTop = top;
+    const again = key ? [...panelEl.querySelectorAll('[data-m]')].find(e => e.dataset.m === key)
+      : fp ? [...panelEl.querySelectorAll('[data-p]')].find(e => e.dataset.p === fp[0] && e.dataset.v === fp[1]) : null;
+    if (again) { again.focus({ preventScroll: true }); if (caret) again.setSelectionRange(...caret); }
+  }
+  listEl.style.setProperty('--panel-h', (getComputedStyle(panelEl).position === 'sticky' ? panelEl.offsetHeight : 0) + 'px');
+}
+
+// The top bar wraps on narrow windows; sticky things sit just below it.
+new ResizeObserver(([e]) => document.body.style.setProperty('--bar-h', Math.round(e.target.offsetHeight) + 'px'))
+  .observe(document.querySelector('.topbar'));
+
+panelEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-p]');
+  if (!b) return;
+  const v = b.dataset.v, c = panelSubject(), id = byId(v)?.id;
+  const row = act && act.rows && act.rows.find(r => String(r.id) === String(v).split(':')[0]);
+  switch (b.dataset.p) {
+    case 'item':    panelFolded = false; openItem(c, itemOf(c, v)); break;
+    case 'custom':  panelFolded = false; openSave(null, null); break;
+    case 'close':   act = null; break;
+    case 'fold':    panelFolded = !panelFolded; break;
+    case 'back':    resetPanel(); break;
+    case 'switch':  act = null; panelId = id; panelFolded = false; break;
+    case 'link':    linkStatblock(c.id); return;
+    case 'retry':   retryKits(); return;
+    case 'regen':   applyRegen(c); return;
+    case 'target':  rollAttackOn(id); break;
+    case 'swap':    act.key = v; if (act.payer && itemOf(byId(act.src), act.payer)?.kind === 'attack') act.payer = v; if (act.tgt !== null) rollAttackOn(act.tgt); break;
+    case 'result':  act.override = v; break;
+    case 'part':    T.togglePart(act.parts, +v); break;
+    case 'row':     { const i = act.rows.findIndex(r => r.id === id); if (i >= 0) act.rows.splice(i, 1); else addSaveRow(id); break; }
+    case 'rows':    foes(byId(act.src)).filter(x => x.type === v).forEach(x => addSaveRow(x.id)); break;
+    case 'rowres':  row.override = v.split(':')[1]; row.lr = false; break;
+    case 'lr':      row.lr = !row.lr; row.override = row.lr ? 'save' : null; break;
+    case 'rerollrow': act.rows.splice(act.rows.indexOf(row), 1, (() => { const keep = act.rows; act.rows = []; addSaveRow(row.id); const fresh = act.rows[0]; act.rows = keep; fresh.scale = row.scale; return fresh; })()); break;
+    case 'healtgt': act.tgts = act.tgts.includes(id) ? act.tgts.filter(x => x !== id) : act.tgts.concat(id); break;
+    case 'reroll':
+      if (act.type === 'attack') rollAttackOn(act.tgt);
+      else act.parts = rollSaveParts(itemOf(byId(act.src), act.key)).map((p, i) => ({ ...p, on: act.parts[i].on }));
+      break;
+    case 'restore': { const src = byId(act.src), it = itemOf(src, act.key); pushUndo('restore ' + it.label); T.restore(src, it); commit(); return; }
+    case 'pip-legendary': case 'pip-resist': {
+      const field = b.dataset.p.slice(4), kit = kitOf(c), max = field === 'resist' ? kit.legendaryResistance : kit.legendaryMax;
+      const left = max - T.resources(c)[field], n = +v + 1;
+      pushUndo(`${c.name}'s ${field === 'resist' ? 'legendary resistances' : 'legendary actions'}`);
+      c.res[field] = max - (left === n ? n - 1 : n);
+      commit(); return;
+    }
+    case 'apply':   applyAct(); return;
+  }
+  renderPanel();
+});
+function applyAct() {
+  if (act) ({ attack: applyAttack, save: applySave, heal: applyHealAct, text: applyText })[act.type]();
+}
+panelEl.addEventListener('input', e => {
+  const el = e.target, m = el.dataset.m;
+  if (!m || !act) return;
+  const v = el.type === 'checkbox' ? el.checked : el.value;
+  const [k, ref] = m.split(':');
+  const row = act.rows && act.rows.find(r => String(r.id) === ref);
+  if (k === 'mode') { act.mode = v === '' ? null : +v; if (act.tgt !== null) rollAttackOn(act.tgt); }
+  else if (k === 'd20') { act.d20 = v; act.dropped = null; act.override = null; }
+  else if (k === 'dmg') act.parts[ref].typed = v;
+  else if (k === 'amt') act.parts[ref].amount = v;
+  else if (k === 'type') act.parts[ref].type = v;
+  else if (k === 'in') { row.typed = v; row.override = null; row.lr = false; }
+  else if (k === 'rowscale') row.scale = v;
+  else act[k] = v;   // name, dc, ability, half, cond, condOn, amount, scale
+  renderPanel();
+});
+// "8d6" in an amount box rolls when you leave it or press Enter.
+function rollTyped(el) {
+  const m = el.dataset.m && el.dataset.m.startsWith('amt:') && el.value.replace(/\s/g, '').match(/^(\d+d\d+)([+-]\d+)?$/i);
+  if (!m || !act) return false;
+  act.parts[el.dataset.m.slice(4)].amount = String(Math.max(0, T.rollDice(m[1]) + (parseInt(m[2], 10) || 0)));
+  renderPanel();
+  return true;
+}
+panelEl.addEventListener('change', e => { rollTyped(e.target); });
+panelEl.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && act) { act = null; renderPanel(); }
+  if (e.key !== 'Enter' || !e.target.dataset.m) return;
+  e.preventDefault();
+  if (rollTyped(e.target)) return;
+  // Enter walks to the next unanswered save, then applies.
+  const empty = [...panelEl.querySelectorAll('[data-m^="in:"]')].find(i => i !== e.target && !i.value && !saveRowState(act.rows.find(r => String(r.id) === i.dataset.m.slice(3))).result);
+  if (empty) empty.focus(); else applyAct();
 });
 
 // ═══════════════════════════════════════════════════════
@@ -3100,6 +3803,17 @@ function buildMarkdown() {
   if (withNotes.length > 0) {
     md += `## DM Notes\n\n`;
     withNotes.forEach(e => { md += `> [!note] ${e.name}\n`; e.notes.trim().split('\n').forEach(l=>{md+=`> ${l}\n`;}); md+=`\n`; });
+  }
+  const log = exportingDraftId && exportingDraftId !== currentDraftId
+    ? (allDrafts.find(d => d.id === exportingDraftId)?.live?.events || []) : events;
+  if (log.length) {
+    md += `## Blow by Blow\n`;
+    let round = null;
+    log.forEach(e => {
+      if (e.r !== round) { round = e.r; md += `\n### Round ${round}\n\n`; }
+      md += `- ${e.t}\n`;
+    });
+    md += `\n`;
   }
   md += `---\n*Exported from Initiative Tracker · ${new Date().toLocaleString()}*\n`;
   return md;
