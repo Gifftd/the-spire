@@ -60,6 +60,10 @@
     // Shallow-clone the outer state so other fields (mode, round, etc.) pass through
     const out = Object.assign({}, state);
     out.combatants = filtered;
+    if (!isDM) {                             // encounter linkage is DM-only
+      delete out.encounterId;
+      delete out.encounterStagedAt;
+    }
     return out;
   }
 

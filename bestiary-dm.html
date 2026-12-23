@@ -857,10 +857,10 @@
     </div>
   </div>
 
-  <script src="auth.js?v=2"></script>
-  <script src="spire-api.js?v=2"></script>
-  <script src="spire-ui.js?v=1"></script>
-  <script src="bestiary-merge.js"></script>
+  <script src="auth.js?v=3"></script>
+  <script src="spire-api.js?v=3"></script>
+  <script src="spire-ui.js?v=2"></script>
+  <script src="bestiary-merge.js?v=2"></script>
   <script>
     const WORKER_URL = API.WORKER_URL;
     const esc = UI.escapeHtml;
@@ -879,6 +879,7 @@
     // (which the DM imports via the Import tab using
     // `scripts/extract_features.py` output). Used by the chimera generator.
     let featureLibrary = { schemaVersion: 0, features: [] };
+    let libraryLoadOk = false;   // saving before it loaded would erase it
 
     // CR sort table: 1/8 < 1/4 < 1/2 < 1 < 2 ...
     const CR_OPTIONS = [
@@ -954,6 +955,8 @@
         // feature_library endpoint is newer still — tolerate a missing route
         // (the chimera generator falls back to building the catalog from the
         // bestiary at runtime when the library is empty).
+        else toast('Could not load your custom monsters. Reload to see them.', true);
+        libraryLoadOk = rl.ok;
         if (rl.ok){
           const dl = await rl.json();
           if (dl && Array.isArray(dl.features)) featureLibrary = dl;
@@ -1137,6 +1140,7 @@
       if (!src){ toast('Could not find that monster.', true); return; }
       const clone = JSON.parse(JSON.stringify(src));
       delete clone._custom;                 // strip the runtime "custom" tag
+      delete clone.slug;                    // or the copy is mistaken for the original
       clone.id = '';                        // saveCustom() will stamp a new one
       clone.name = (clone.name || 'Monster') + ' (copy)';
       clone.source = 'custom';
@@ -1375,6 +1379,7 @@
         const ok = await saveKey('feature_library', seedData);
         if (ok){
           featureLibrary = seedData;
+          libraryLoadOk = true;
           document.getElementById('import-preview').innerHTML =
             `<b style="color:var(--c-teal-bright)">Done.</b> Feature library is now ${(seedData.features||[]).length} entries.`;
           toast('Feature library imported.');
@@ -1452,6 +1457,7 @@
           const monsters = asMonsters(payload);
           // Light yield to the event loop so the spinner can paint.
           await new Promise(r => setTimeout(r, 0));
+          if (!libraryLoadOk) throw new Error('the current library did not load');
           const rebuilt = rebuildLibraryFromBestiary(featureLibrary, monsters);
           const libOk = await saveKey('feature_library', rebuilt);
           if (libOk){
@@ -2572,13 +2578,15 @@
       }
 
       // Custom path (the original behavior)
-      const next = customMonsters.slice();
+      const next = await freshCustom();
+      if (!next){ btn.disabled = false; btn.textContent = original; return; }
       if (editingId){
         const i = next.findIndex(m => m.id === editingId);
         toSave.id = editingId;
         if (i >= 0) next[i] = toSave; else next.push(toSave);
       } else {
         toSave.id = genId();
+        delete toSave.slug;
         next.push(toSave);
       }
       const ok = await saveKey('bestiary_custom', next);
@@ -2599,12 +2607,24 @@
       toast('Saved.');
     }
 
+    // The custom list as stored right now. The Crucible writes to it too, so
+    // every save starts from this, never from the copy loaded with the page.
+    async function freshCustom(){
+      try { return BestiaryMerge.arrayOf(await API.dmGet('bestiary_custom')).slice(); }
+      catch(e){
+        toast(e.status === 401 ? 'DM session expired — sign in again.' : 'Not saved — could not reach your custom monsters. Try again.', true);
+        return null;
+      }
+    }
+
     async function deleteCustom(){
       if (!editingId) return;
       const m = customMonsters.find(x => x.id === editingId);
       if (!m) return;
       if (!confirm(`Delete custom monster "${m.name}"? This can't be undone.`)) return;
-      const next = customMonsters.filter(x => x.id !== editingId);
+      const now = await freshCustom();
+      if (!now) return;
+      const next = now.filter(x => x.id !== editingId);
       const ok = await saveKey('bestiary_custom', next);
       if (!ok) return;
       customMonsters = next;
@@ -2619,6 +2639,7 @@
       if (!editingId) return;
       editingId = null;
       currentEdit.id = '';
+      delete currentEdit.slug;
       currentEdit.name = (currentEdit.name || 'Monster') + ' (copy)';
       loadFormFromEdit();
       syncEditor();
@@ -4645,7 +4666,7 @@
       const cap = 250;
       const shown = filtered.slice(0, cap);
       list.innerHTML = shown.map(f => `
-        <div class="lib-row${f.id === selectedLibraryId ? ' active' : ''}" onclick="selectLibraryEntry('${esc(f.id)}')">
+        <div class="lib-row${f.id === selectedLibraryId ? ' active' : ''}" data-id="${esc(f.id)}" onclick="selectLibraryEntry(this.dataset.id)">
           <div class="nm">${esc(f.canonicalName)}${f.isSignature ? '<span class="sig-chip">Sig</span>' : ''}<span class="lib-tier-chip t-${esc(f.tier)}">${esc(f.tier)}</span></div>
           <div class="meta">${esc(f.kind)} · ${f.donorCount}d · ${f.cost}p</div>
         </div>
@@ -4798,9 +4819,9 @@
 
           <div class="lib-actions">
             <button class="btn btn--brass" onclick="saveLibraryEntry()">Save changes</button>
-            <button class="btn btn--ghost btn--sm" onclick="selectLibraryEntry('${esc(f.id)}')">Discard edits</button>
+            <button class="btn btn--ghost btn--sm" data-id="${esc(f.id)}" onclick="selectLibraryEntry(this.dataset.id)">Discard edits</button>
             ${isNew || (f._custom || (f.donorCount || 0) === 0)
-              ? `<button class="btn btn--danger btn--sm" onclick="deleteLibraryEntry('${esc(f.id)}')">Delete</button>`
+              ? `<button class="btn btn--danger btn--sm" data-id="${esc(f.id)}" onclick="deleteLibraryEntry(this.dataset.id)">Delete</button>`
               : `<span class="lib-help" style="margin:0">Imported entries can't be deleted — re-run extract_features.py and re-import to refresh.</span>`}
           </div>
         </div>
@@ -4887,6 +4908,7 @@
     }
 
     async function persistLibrary(){
+      if (!libraryLoadOk){ toast('The feature library did not load, so nothing was saved. Reload the page.', true); return false; }
       // Bump featureCount + bestiary monsterCount; preserve schema
       // version. The whole envelope ships in one POST.
       featureLibrary.featureCount = (featureLibrary.features || []).length;

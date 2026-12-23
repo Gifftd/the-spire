@@ -59,6 +59,10 @@ body { display: flex; flex-direction: column; }
 @media (max-width: 800px) {
   .layout { grid-template-columns: 260px 1fr; }
 }
+@media (max-width: 620px) {
+  .layout { grid-template-columns: 1fr; grid-template-rows: minmax(140px, 34vh) 1fr; }
+  .pane-list { border-right: none; border-bottom: 1px solid var(--c-border); }
+}
 
 /* ── List pane ── */
 .list-toolbar {
@@ -318,9 +322,9 @@ body { display: flex; flex-direction: column; }
   </section>
 </main>
 
-<script src="auth.js?v=2"></script>
-<script src="spire-api.js?v=2"></script>
-<script src="spire-ui.js?v=1"></script>
+<script src="auth.js?v=3"></script>
+<script src="spire-api.js?v=3"></script>
+<script src="spire-ui.js?v=2"></script>
 <script>
 // ═══════════════════════════════════════════════════════════════
 //  The Codex — codex-dm.html
@@ -382,23 +386,29 @@ async function loadAll() {
   const [rl, ch] = await Promise.all([dmGet('rules'), dmGet('characters')]);
   if (Array.isArray(rl)) { rules = rl; localStorage.setItem('dm_rules', JSON.stringify(rules)); }
   if (Array.isArray(ch)) { characters = ch; localStorage.setItem('dm_characters', JSON.stringify(ch)); }
-  renderList(); renderEditor();
+  // Never repaint the form over something being typed.
+  const open = editingId && editingId !== '__new__' && rules.find(x => String(x.id) === String(editingId));
+  if (editingId && (isDirty() || !open)) { renderList(); renderChips(); }
+  else { if (open) work = workFrom(open); renderEditor(); if (open) markClean(); }
   setStatus(Array.isArray(rl) ? 'Synced' : 'Offline — local copy', Array.isArray(rl) ? 'ok' : 'fail');
 }
 
 // Deleted-rule ids since the last successful save — passed to the
 // merge-write so another tab's copy can't resurrect them.
 const _deletedRuleIds = new Set();
+const _changedRuleIds = new Set();   // edited here; only these override the stored copy
 
 async function persistRules() {
   setStatus('Saving…', 'ing');
   const { ok, status, merged } = await API.dmPostMerged('rules', 'rules', rules, {
     deletedIds: [..._deletedRuleIds],
+    changedIds: [..._changedRuleIds],
   });
   if (status === 401) { expire(); return false; }
   if (ok && Array.isArray(merged)) {
     rules = merged;
     _deletedRuleIds.clear();
+    _changedRuleIds.clear();
   }
   localStorage.setItem('dm_rules', JSON.stringify(rules));
   setStatus(ok ? 'Saved' : 'Save failed', ok ? 'ok' : 'fail');
@@ -458,14 +468,17 @@ async function selectRule(id) {
   const r = rules.find(x => String(x.id) === String(id));
   if (!r) return;
   editingId = r.id;
-  work = {
+  work = workFrom(r);
+  renderEditor();
+  markClean();
+}
+function workFrom(r) {
+  return {
     title: r.title || '',
     body: r.body || '',
     order: Number(r.order) || 0,
     visibleTo: Array.isArray(r.visibleTo) ? r.visibleTo.slice() : [],
   };
-  renderEditor();
-  markClean();
 }
 
 async function newRule() {
@@ -613,10 +626,13 @@ async function saveRule() {
     if (idx < 0) { UI.toast('Rule not found.', 'error'); return; }
     rules[idx] = { ...rules[idx], ...payload };
   }
+  const id = editingId, sent = serializeWork();
+  _changedRuleIds.add(id);
   const ok = await persistRules();
-  renderList(); renderEditor();
+  renderList();
   if (ok) {
-    markClean();
+    // Leave the form alone: more may have been typed while this was saving.
+    if (editingId === id) { savedSnapshot = sent; updateDirtyUI(); }
     UI.toast('Rule saved.', 'success');
   } else {
     UI.toast('Save failed — your changes are still here. Try again.', 'error');
@@ -629,9 +645,15 @@ async function deleteRule() {
   if (!r) return;
   if (!(await UI.confirmDialog(`Delete "${r.title || 'this rule'}"? This cannot be undone.`))) return;
   _deletedRuleIds.add(editingId);
+  const before = rules;
   rules = rules.filter(x => String(x.id) !== String(editingId));
+  if (!(await persistRules())) {
+    _deletedRuleIds.delete(editingId);
+    rules = before; localStorage.setItem('dm_rules', JSON.stringify(rules));
+    UI.toast('Could not delete the rule — try again.', 'error');
+    return;
+  }
   editingId = null;
-  await persistRules();
   renderList(); renderEditor();
   markClean();
 }

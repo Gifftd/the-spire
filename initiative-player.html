@@ -38,6 +38,8 @@ body {
 @media (max-width: 480px) {
   .header h1 { font-size: 0.95rem; letter-spacing: 0.12em; }
   .round-badge { font-size: 0.66rem; padding: 4px 11px; }
+  .row-main { gap: 8px; padding: 10px; grid-template-columns: 30px minmax(0, 1fr) auto; }
+  .hp-block { min-width: 84px; }
 }
 .header h1 { font-family: var(--font-display); font-size: clamp(1rem,0.9rem + 0.5vw,1.2rem); font-weight: 600; letter-spacing: 0.16em; color: var(--c-brass-bright); text-transform: uppercase; text-shadow: 0 1px 12px rgba(184,138,90,0.10); }
 .round-badge { font-family: var(--font-display); font-size: 0.72rem; letter-spacing: 0.14em; color: var(--c-ink-light); background: var(--c-surface); border: 1px solid var(--c-border-light); border-radius: var(--radius-pill); padding: 5px 14px; text-transform: uppercase; }
@@ -118,8 +120,12 @@ body {
   transform: translateX(2px);
 }
 .row.is-dead  { opacity: 0.38; }
+.row.is-me .name-content::after { content: ' (you)'; color: var(--c-teal-bright); font-size: 0.8em; }
+.active-banner.is-me { background: rgba(74,149,149,0.28); border-color: var(--c-teal-bright); color: #fff; font-size: 1rem; }
+.active-banner small { display: block; margin-top: 3px; font-size: 0.72rem; letter-spacing: 0.06em; color: var(--c-ink-light); text-transform: none; }
+.hp-num .temp { color: var(--c-teal-bright); }
 
-.row-main { display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 10px; padding: 10px 14px; }
+.row-main { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 14px; }
 .init-num { font-family: var(--font-display); font-size: 1.2rem; font-weight: 600; color: var(--c-brass-bright); text-align: center; }
 .row.is-active .init-num { color: var(--c-brass); }
 
@@ -356,21 +362,20 @@ body {
 
 <!-- COMBAT VIEW -->
 <div class="combat-view" id="combat-view">
-  <div class="active-banner" id="active-banner"></div>
+  <div class="active-banner" id="active-banner" aria-live="polite"></div>
   <div id="list"></div>
 </div>
 
 </main>
 
-<script src="auth.js?v=2"></script>
-<script src="spire-api.js?v=2"></script>
-<script src="spire-ui.js?v=1"></script>
-<script src="initiative-notes.js"></script>
+<script src="auth.js?v=3"></script>
+<script src="spire-api.js?v=3"></script>
+<script src="spire-ui.js?v=2"></script>
+<script src="initiative-notes.js?v=2"></script>
 <script>
 const WORKER_URL = API.WORKER_URL;
 const POLL_MS    = 2500;
 
-let lastMode = null;
 let failCount = 0;
 let expandedId = null;   // combatant.id currently expanded, or null
 
@@ -399,6 +404,11 @@ function renderNotesList(combatantId, notes, viewer) {
   // viewer = { role: 'player'|'anonymous', characterId? } (no DM here)
   const root = document.querySelector(`.row-expanded[data-combatant-id="${CSS.escape(combatantId)}"] .notes-list`);
   if (!root) return;
+  // Only redraw when something changed: rebuilding on every poll could
+  // swallow a click on a note's delete button.
+  const sig = JSON.stringify([viewer.characterId, (notes || []).map(n => [n.id, relTime(n.createdAt)])]);
+  if (root._sig !== sig) {
+  root._sig = sig;
   root.innerHTML = '';
   if (!notes || notes.length === 0) {
     const empty = document.createElement('div');
@@ -441,6 +451,7 @@ function renderNotesList(combatantId, notes, viewer) {
     card.appendChild(meta);
     root.appendChild(card);
   });
+  }
   }
 
   // Form/banner are siblings of .notes-list inside .row-expanded.
@@ -493,6 +504,8 @@ function renderNotesList(combatantId, notes, viewer) {
 
       expanded.appendChild(form);
     }
+  } else if (Auth.getRole() === 'dm') {
+    // Logging in as a character here would sign the DM out — offer nothing.
   } else {
     // Anonymous: ensure a banner exists, drop any stale form.
     const oldForm = expanded.querySelector(':scope > .add-note-form');
@@ -573,7 +586,7 @@ async function deleteNote(combatantId, noteId) {
         renderNotesList(combatantId, c.playerNotes, { role: 'player', characterId: me.characterId });
       }
     }
-    alert('Couldn\'t delete: ' + (e.message || 'try again'));
+    UI.toast('Couldn\'t delete: ' + (e.message || 'try again'), 'error');
   }
 }
 
@@ -660,7 +673,41 @@ function hpLabel(pct, type, hp, maxHp) {
   if (pct >= 50)  return 'Wounded';
   if (pct >= 25)  return 'Heavily wounded';
   if (pct > 0)    return 'Near death';
-  return 'Unconscious';
+  return type === 'pc' ? 'Unconscious' : 'Defeated';
+}
+
+// Is this combatant the logged-in player's character? The DM's "Add the
+// party" links them by id; hand-typed PCs are matched by name.
+function isMine(c, me) {
+  if (!me || c.type !== 'pc') return false;
+  if (c.characterId) return c.characterId === me.characterId;
+  return (c.name || '').trim().toLowerCase() === (me.name || '').trim().toLowerCase();
+}
+
+// "Now / next" banner, tab title, and a buzz when your own turn starts.
+let lastTurnKey = null;
+function showTurn(s, me) {
+  const banner = document.getElementById('active-banner');
+  const list = s.combatants, active = list[s.activeIndex];
+  let next = null;
+  for (let k = 1; k < list.length && active; k++) {
+    const c = list[(s.activeIndex + k) % list.length];
+    if (!(c.dead && c.type !== 'pc') && !((c.deathSaves && c.deathSaves.fail) >= 3)) { next = c; break; }
+  }
+  const mine = !!active && isMine(active, me);
+  const key = active ? s.round + ':' + active.id : '';
+  if (mine && lastTurnKey !== null && key !== lastTurnKey && navigator.vibrate) navigator.vibrate([120, 60, 120]);
+  lastTurnKey = key;
+  banner.className = 'active-banner show' + (mine ? ' is-me' : '');
+  const text = !active ? 'Combat begins — stand ready'
+    : mine ? '▶ It is your turn!' : `▶ It is ${active.name}'s turn`;
+  const sub = next ? (isMine(next, me) ? 'You are next — get ready' : 'Next: ' + next.name) : '';
+  if (banner.dataset.text !== text + sub) {     // don't re-announce every poll
+    banner.dataset.text = text + sub;
+    banner.textContent = text;
+    if (sub) { const el = document.createElement('small'); el.textContent = sub; banner.appendChild(el); }
+  }
+  document.title = mine ? '▶ Your turn!' : 'Initiative — Player View';
 }
 
 function showLobby() {
@@ -668,6 +715,8 @@ function showLobby() {
   document.getElementById('combat-view').classList.remove('show');
   document.getElementById('active-banner').classList.remove('show');
   document.getElementById('round-num').textContent = '—';
+  document.title = 'Initiative — Player View';
+  lastTurnKey = null;
 }
 
 // ── Surgical row rendering ────────────────────────────────────────
@@ -679,6 +728,8 @@ function showLobby() {
 // — no capture/restore machinery needed.
 
 function showCombat(s) {
+  // The worker already drops hidden combatants; never draw one regardless.
+  if (Array.isArray(s.combatants)) s.combatants = s.combatants.filter(c => c && !c.hidden);
   document.getElementById('lobby-screen').classList.remove('show');
   document.getElementById('combat-view').classList.add('show');
   document.getElementById('round-num').textContent = s.round;
@@ -692,12 +743,6 @@ function showCombat(s) {
     return;
   }
 
-  const active = s.combatants[s.activeIndex];
-  if (active) {
-    banner.textContent = `▶ It is ${active.name}'s turn`;
-    banner.classList.add('show');
-  }
-
   // Build a map of existing rows by combatant id (stringified).
   const existingRows = new Map();
   list.querySelectorAll(':scope > .row').forEach(r => {
@@ -706,6 +751,7 @@ function showCombat(s) {
 
   const me = (window.Auth && Auth.playerCreds && Auth.playerCreds()) || null;
   const viewer = { role: 'player', characterId: me ? me.characterId : null };
+  showTurn(s, me);
 
   // Upsert in initiative order. CRITICAL: calling appendChild/insertBefore
   // on a node that's already a child first removes it from the DOM, which
@@ -736,6 +782,7 @@ function showCombat(s) {
       bindRowClick(row, c.id);
     }
     updateRowContent(row, c, isActive);
+    row.classList.toggle('is-me', isMine(c, me));
     renderNotesList(c.id, c.playerNotes || [], viewer);
   });
 
@@ -786,7 +833,9 @@ function updateRowContent(row, c, isActive) {
   const isPC = c.type === 'pc';
   const hpPct = c.hpPct ?? 100;
 
-  row.className = `row is-${c.type}${isActive ? ' is-active' : ''}${c.dead ? ' is-dead' : ''}`;
+  // A character at 0 HP is dying, not dead: keep their death saves readable.
+  const isOut = c.type === 'pc' ? ((c.deathSaves && c.deathSaves.fail) >= 3) : c.dead;
+  row.className = `row is-${c.type}${isActive ? ' is-active' : ''}${isOut ? ' is-dead' : ''}`;
   row.querySelector('.init-num').textContent = c.init;
   row.querySelector('.type-pip').className = `type-pip ${c.type}`;
   row.querySelector('.active-marker').style.display = isActive ? '' : 'none';
@@ -808,7 +857,16 @@ function updateRowContent(row, c, isActive) {
   const hpBar = row.querySelector('.hp-bar');
   hpBar.style.width = hpPct + '%';
   hpBar.style.background = hpColor(hpPct);
-  row.querySelector('.hp-num').textContent = hpLabel(hpPct, c.type, c.hp, c.maxHp);
+  const hpNum = row.querySelector('.hp-num');
+  const ds = c.deathSaves;
+  hpNum.textContent = isPC && c.hp === 0 && ds
+    ? (ds.fail >= 3 ? 'Dead' : ds.ok >= 3 ? 'Stable' : `Saves ✓${ds.ok} ✗${ds.fail}`)
+    : hpLabel(hpPct, c.type, c.hp, c.maxHp);
+  if (isPC && c.tempHp) {
+    const t = document.createElement('span');
+    t.className = 'temp'; t.title = 'Temporary HP'; t.textContent = ' +' + c.tempHp;
+    hpNum.appendChild(t);
+  }
 
   const acChip = row.querySelector('.ac-chip');
   if (isPC && c.ac) {
@@ -863,6 +921,7 @@ function buildStateUrl() {
 }
 
 async function poll() {
+  if (document.hidden) return;
   try {
     const res  = await fetch(buildStateUrl(), { cache: 'no-store' });
     if (!res.ok) {
@@ -880,15 +939,9 @@ async function poll() {
     bar.className   = 'conn-bar live';
     bar.textContent = '✦ Live — updates every few seconds';
 
-    if (data && typeof data.mode !== 'undefined') {
-      lastSnapshot = data;
-      if (data.mode === 'lobby') {
-        showLobby();
-      } else {
-        showCombat(data);
-      }
-      lastMode = data.mode;
-    }
+    lastSnapshot = data;
+    // No mode at all = no combat has ever been run here.
+    if (!data || data.mode !== 'combat') showLobby(); else showCombat(data);
   } catch {
     failCount++;
     const bar = document.getElementById('conn-bar');
@@ -897,18 +950,23 @@ async function poll() {
       bar.textContent = '⚠ Connection lost — retrying…';
     }
   }
-  setTimeout(poll, POLL_MS);
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(poll, POLL_MS);
 }
+let pollTimer = null;
+// A phone in a pocket doesn't need polling; catch up the moment it's back.
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(pollTimer);
+  if (!document.hidden) poll();
+});
 
 async function refreshOnce() {
   try {
     const res = await fetch(buildStateUrl(), { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
-    if (data && typeof data.mode !== 'undefined') {
-      lastSnapshot = data;
-      if (data.mode === 'lobby') showLobby(); else showCombat(data);
-    }
+    lastSnapshot = data;
+    if (!data || data.mode !== 'combat') showLobby(); else showCombat(data);
   } catch {}
 }
 

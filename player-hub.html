@@ -521,9 +521,9 @@ a.npc-rcard-loc:hover{color:var(--c-teal-bright)}
   </footer>
 </div>
 
-<script src="auth.js?v=2"></script>
-<script src="spire-api.js?v=2"></script>
-<script src="spire-ui.js?v=1"></script>
+<script src="auth.js?v=3"></script>
+<script src="spire-api.js?v=3"></script>
+<script src="spire-ui.js?v=2"></script>
 <script src="map-render.js?v=2"></script>
 <script>
 if (!window.Auth || !Auth.requireRole('player', { reason: 'The Hearth is for sworn players — claim your character first.' })) throw new Error('redirecting');
@@ -799,9 +799,10 @@ function openSheetEditor(sid, prefill) {
   const sheet = H().sheet;
   const sec = sheet && (sheet.sections || []).find(s => String(s.id) === String(sid));
   if (!sec || !sec.playerEditable) return;
+  // Taking the lock can close another editor and repaint, so look up after.
+  if (!tryTakeEditorLock()) return;
   const card = findSheetCard(sid);
   if (!card) return;
-  if (!tryTakeEditorLock()) return;
 
   const fields = Array.isArray(sec.fields) ? sec.fields : [];
   card.innerHTML = `
@@ -845,7 +846,8 @@ function openSheetEditor(sid, prefill) {
     kind: 'sheet', section: 'sheet', ctx: { sectionId: sec.id, hadFields: fields.length > 0 },
     el: card, container: card,
     locate: () => findSheetCard(sid),
-    init: JSON.stringify(read()), read: () => JSON.stringify(read()), readState: read,
+    // A draft reopened after a failed save is never "untouched".
+    init: prefill ? null : JSON.stringify(read()), read: () => JSON.stringify(read()), readState: read,
   };
   card.querySelector('.sheet-ed-cancel').addEventListener('click', () => closeEditor());
   card.querySelector('.sheet-ed-save').addEventListener('click', saveSheetFromEditor);
@@ -1146,6 +1148,8 @@ function repaintNoteSections() {
   ['chronicle', 'npcs', 'locations', 'notes'].forEach(paintSection);
 }
 
+window.addEventListener('beforeunload', e => { if (!editorPristine()) e.preventDefault(); });
+
 // ── The one inline note editor ──────────────────────────────────
 function editorPristine() {
   if (!openEditor) return true;
@@ -1216,8 +1220,9 @@ function buildNoteEditor(ctx, prefill) {
 // inside it. locate: re-finds the container after a repaint (used to
 // reopen the editor when a save fails).
 function openNoteEditorIn(container, ctx, prefill, locate) {
-  if (!container) return;
   if (!tryTakeEditorLock()) return;
+  if ((!container || !container.isConnected) && locate) container = locate();
+  if (!container) return;
   [...container.children].forEach(el => { el.style.display = 'none'; });
   const ed = buildNoteEditor(ctx, prefill);
   container.appendChild(ed.root);
@@ -1225,7 +1230,7 @@ function openNoteEditorIn(container, ctx, prefill, locate) {
     kind: 'note',
     section: sectionOf(container),
     ctx, el: ed.root, container, locate,
-    init: JSON.stringify({ t: ed.titleIn.value, b: ed.bodyTa.value }),
+    init: prefill ? null : JSON.stringify({ t: ed.titleIn.value, b: ed.bodyTa.value }),
     read: () => JSON.stringify({ t: ed.titleIn.value, b: ed.bodyTa.value }),
     fields: { titleIn: ed.titleIn, bodyTa: ed.bodyTa, saveBtn: ed.saveBtn },
   };

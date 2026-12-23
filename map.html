@@ -292,9 +292,9 @@ body{display:flex;flex-direction:column}
 
 <div class="map-tooltip" id="map-tooltip"></div>
 
-<script src="auth.js?v=2"></script>
-<script src="spire-api.js?v=2"></script>
-<script src="spire-ui.js?v=1"></script>
+<script src="auth.js?v=3"></script>
+<script src="spire-api.js?v=3"></script>
+<script src="spire-ui.js?v=2"></script>
 <script src="map-render.js?v=2"></script>
 <script>
 // ══════════════════════════════════════════════════════════════
@@ -425,8 +425,10 @@ async function bootstrap() {
       hideLoginButton();
       return;
     }
-    // creds rejected by worker (deleted character, code changed, etc.)
-    clearCreds();
+    // Rejected by the worker (deleted character, code changed): sign out.
+    // Anything else is a connection problem, so stay signed in.
+    if (loadPlayerView.rejected) clearCreds();
+    else UI.toast('Could not load your map — showing the public one. Reload to try again.', 'error');
   }
   // No player creds — load the anonymous (gated-stripped) map.
   await loadAnonymousView();
@@ -460,10 +462,12 @@ async function fetchCharacterList() {
   const list = await Auth.characterList();
   sel.innerHTML = '';
   if (!list.length) {
-    sel.innerHTML = '<option value="">— no characters set up yet —</option>';
+    sel.innerHTML = `<option value="">${list.failed ? '— could not load characters —' : '— no characters set up yet —'}</option>`;
     sel.disabled = true;
     submit.disabled = true;
-    document.getElementById('login-error').textContent = 'Ask your DM to create your character first.';
+    document.getElementById('login-error').textContent = list.failed
+      ? 'Could not reach the server. Reload the page to try again.'
+      : 'Ask your DM to create your character first.';
     return;
   }
   sel.disabled = false;
@@ -513,7 +517,9 @@ function logout() {
 async function loadPlayerView(creds) {
   try {
     const url = `${WORKER_URL}?type=player_view&characterId=${encodeURIComponent(creds.characterId)}&code=${encodeURIComponent(creds.code)}`;
+    loadPlayerView.rejected = false;
     const res = await fetch(url, { cache: 'no-store' });
+    loadPlayerView.rejected = res.status === 401;
     if (!res.ok) return false;
     const d = await res.json();
     if (!d || !d.map) return false;
@@ -686,7 +692,8 @@ document.addEventListener('keydown', e => {
 function buildRegionMap() {
   const canvas = document.getElementById('map-canvas');
   const container = document.getElementById('map-container');
-  document.getElementById('page-title').textContent = data.world.name;
+  data.world = data.world || { ...FALLBACK_DATA.world };   // nothing published yet
+  document.getElementById('page-title').textContent = data.world.name || 'The Atlas';
   canvas.innerHTML = '';
 
   const W = data.world.mapWidth  || 1200;
@@ -783,7 +790,7 @@ function buildRegionMap() {
         <div class="pin-marker"></div>
         <div class="pin-tail"></div>
       </div>
-      <div class="pin-label">${loc.name}</div>
+      <div class="pin-label">${esc(loc.name)}</div>
     `;
     pin.addEventListener('click', () => navigateTo(loc.id));
     pin.addEventListener('mouseenter', () => showPinInfo(loc));
@@ -836,6 +843,8 @@ function setupMapDrag(container) {
     dragOriginX = mapX; dragOriginY = mapY;
     container.style.cursor = 'grabbing';
   };
+  if (container.__dragWired) return;   // the map is rebuilt on login; wire once
+  container.__dragWired = true;
   window.addEventListener('mousemove', e => {
     if (!isDragging) return;
     mapX = dragOriginX + (e.clientX - dragStartX);
@@ -976,7 +985,7 @@ function showLocation(loc) {
   document.getElementById('breadcrumb').innerHTML = `
     <a onclick="window.location.hash='';showRegion()">Region</a>
     <span class="sep">›</span>
-    <span style="color:var(--c-brass)">${loc.name}</span>
+    <span style="color:var(--c-brass)">${esc(loc.name)}</span>
   `;
 
   // Sidebar
@@ -984,16 +993,16 @@ function showLocation(loc) {
   sidebar.innerHTML = `
     <div class="loc-header">
       <div class="loc-type-badge" style="border-color:${color};color:${color}">${TYPE_ICONS[type]} ${TYPE_LABELS[type] || type}</div>
-      <div class="loc-name">${loc.name}</div>
+      <div class="loc-name">${esc(loc.name)}</div>
     </div>
-    <div class="loc-desc">${loc.shortDesc || ''}</div>
+    <div class="loc-desc">${esc(loc.shortDesc || '')}</div>
     ${loc.connected && loc.connected.length > 0 ? `
       <div class="loc-section">
         <div class="loc-section-title">CONNECTED LOCATIONS</div>
         <div class="connected-list">
           ${loc.connected.map(cid => {
             const cl = (data.locations||[]).find(l=>l.id===cid);
-            return cl ? `<div class="connected-chip" onclick="navigateTo('${cl.id}')">${cl.name}</div>` : '';
+            return cl ? `<div class="connected-chip" onclick="navigateTo('${cl.id}')">${esc(cl.name)}</div>` : '';
           }).join('')}
         </div>
       </div>
@@ -1024,8 +1033,8 @@ function showLocation(loc) {
     ${renderLocationSubMap(loc)}
 
     ${loc.lore ? `
-      <div class="loc-main-section-title">ABOUT ${loc.name.toUpperCase()}</div>
-      <div class="loc-lore">${loc.lore.replace(/\n/g,'<br>')}</div>
+      <div class="loc-main-section-title">ABOUT ${esc((loc.name || '').toUpperCase())}</div>
+      <div class="loc-lore">${esc(loc.lore).replace(/\n/g,'<br>')}</div>
     ` : ''}
 
     ${loc.shop && Array.isArray(loc.shop.inventory) && loc.shop.inventory.length > 0 ? `
@@ -1054,8 +1063,8 @@ function showLocation(loc) {
       <div class="loc-quest-list">
         ${loc.quests.map(q => `
           <div class="quest-card">
-            <div class="quest-title">✦ ${q.title}</div>
-            <div class="quest-desc">${q.desc}</div>
+            <div class="quest-title">✦ ${esc(q.title || '')}</div>
+            <div class="quest-desc">${esc(q.desc || '')}</div>
           </div>
         `).join('')}
       </div>

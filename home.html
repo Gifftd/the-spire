@@ -280,9 +280,9 @@
     </div>
   </div>
 
-  <script src="auth.js?v=2"></script>
-  <script src="spire-api.js?v=2"></script>
-  <script src="spire-ui.js?v=1"></script>
+  <script src="auth.js?v=3"></script>
+  <script src="spire-api.js?v=3"></script>
+  <script src="spire-ui.js?v=2"></script>
   <script>
     // ─── Notice from ?notice=… (redirect from gated page) ───
     (function showNotice() {
@@ -412,7 +412,7 @@
     }
 
     // ─── Login modal ───
-    let dmIsConfigured = false;
+    let dmIsConfigured = true;   // assume sign-in until told otherwise
     let lastFocusedBeforeLogin = null;
 
     function openLogin(tab = 'player') {
@@ -452,17 +452,18 @@
       sel.innerHTML = '<option value="">— loading —</option>';
       const list = await Auth.characterList();
       if (!list.length) {
-        sel.innerHTML = '<option value="">— no characters yet —</option>';
+        sel.innerHTML = `<option value="">${list.failed ? '— could not load characters —' : '— no characters yet —'}</option>`;
         sel.disabled = true;
         return;
       }
       sel.disabled = false;
-      sel.innerHTML = list.map(c => `<option value="${c.id}">${c.player ? c.name + '  ·  ' + c.player : c.name}</option>`).join('');
+      sel.innerHTML = list.map(c => `<option value="${UI.escapeHtml(c.id)}">${UI.escapeHtml(c.player ? c.name + '  ·  ' + c.player : c.name)}</option>`).join('');
     }
 
     async function refreshDMStatus() {
       const status = await Auth.dmStatus();
-      dmIsConfigured = !!status.configured;
+      // A failed check says nothing about whether an account exists.
+      dmIsConfigured = status.error ? true : !!status.configured;
       const hint = document.getElementById('dm-setup-hint');
       const masterField = document.getElementById('dm-master-field');
       const submitBtn = document.getElementById('dm-submit');

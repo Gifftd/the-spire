@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Encounter Builder · The Spire</title>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=Crimson+Text:ital,wght@0,400;0,600;1,400&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="theme.css?v=2">
@@ -257,11 +258,11 @@
     </aside>
   </div>
 
-  <script src="auth.js?v=2"></script>
-  <script src="spire-api.js?v=2"></script>
-  <script src="spire-ui.js?v=1"></script>
+  <script src="auth.js?v=3"></script>
+  <script src="spire-api.js?v=3"></script>
+  <script src="spire-ui.js?v=2"></script>
   <script src="encounter-schema.js?v=2"></script>
-  <script src="bestiary-merge.js"></script>
+  <script src="bestiary-merge.js?v=2"></script>
   <script>
     Auth.requireRole('dm', { redirect: 'home.html', notice: 'DM sign-in required for the encounter builder.' });
 
@@ -285,6 +286,7 @@
         fetch(WORKER_URL + '?type=timeline_dm', { headers, cache: 'no-store' }).then(r => r.json()),
       ]);
       const rawEncs = Array.isArray(encs) ? encs : [];
+      if (!Array.isArray(encs)) showBanner('Could not load your encounters. Reload the page before editing.', 'warn');
       hadV1OnLoad = rawEncs.some(r => !r || r.schemaVersion !== 2);
       state.encounters = rawEncs.map(EncounterSchema.migrateInMemory);
       // If a selection was set (e.g., from URL param in future tasks), make sure
@@ -329,6 +331,8 @@
       renderLibrary();
       renderEditor();
       renderLaunchpad();
+      encRenderPicks();   // the cart is not rebuilt by renderEditor
+      if (_BP.loaded && document.getElementById('enc-bp-list')) encRenderBestiaryList();
     }
 
     async function migrateAllToV2() {
@@ -378,7 +382,7 @@
       state.encounters.push(e);
       state.selectedId = e.id;
       syncPicksFromEncounter();
-      saveEncounters().catch(err => showBanner('Save error: ' + err.message, 'warn'));
+      scheduleSave();
       render();
     }
 
@@ -386,66 +390,71 @@
 
     let saveTimer = null;
     let saveInFlight = false;
+    // Only encounters edited in this tab (dirtyIds) are written; everything else
+    // is taken from the server, so the War Table's results are never undone.
+    const dirtyIds = new Set(), deletedIds = new Set();
+    // Written by the War Table; the server's copy always wins.
+    const TRACKER_FIELDS = ['lastStagedAt','resolvedAt','resolvedInTimelineId','lastOutcome'];
+    const statusEdited = new Set();
+    function markDirty(id = state.selectedId) { if (id) dirtyIds.add(id); }
     function scheduleSave() {
+      markDirty();
       if (saveTimer) clearTimeout(saveTimer);
       saveTimer = setTimeout(saveEncounters, 600);
     }
-
     async function saveEncounters() {
-      if (saveInFlight) { scheduleSave(); return; }
+      if (saveInFlight) { if (saveTimer) clearTimeout(saveTimer); saveTimer = setTimeout(saveEncounters, 600); return false; }
       saveInFlight = true;
+      const dirty = new Set(dirtyIds), deleted = new Set(deletedIds), stat = new Set(statusEdited);
+      dirtyIds.clear(); statusEdited.clear();
+      const fail = (msg, retry) => {
+        dirty.forEach(id => dirtyIds.add(id)); stat.forEach(id => statusEdited.add(id));
+        showBanner(msg, 'warn');
+        if (retry) { clearTimeout(saveTimer); saveTimer = setTimeout(saveEncounters, 10000); }
+        return false;
+      };
       try {
-        const headers = Auth.dmHeaders();
-        // Re-fetch to reduce two-tab clobber risk.
-        let serverArr = [];
+        let serverArr;
         try {
-          const r = await fetch(WORKER_URL + '?type=encounters', { headers, cache: 'no-store' });
-          serverArr = await r.json();
-          if (!Array.isArray(serverArr)) serverArr = [];
-          serverArr = serverArr.map(EncounterSchema.migrateInMemory);
-        } catch (e) {
-          showBanner('Could not load latest encounters before save — retrying in 10s', 'warn');
-          setTimeout(saveEncounters, 10000);
-          return;
-        }
-        // Splice local edits in by id.
-        const byId = new Map(serverArr.map(x => [x.id, x]));
-        state.encounters.forEach(local => byId.set(local.id, local));
-        const merged = Array.from(byId.values());
-
-        // Validate before POST — fail loud locally.
-        const errs = merged.flatMap(e => {
-          const r = EncounterSchema.validateEncounter(e);
-          return r.ok ? [] : r.errors.map(x => ({ id: e.id, ...x }));
+          const r = await fetch(WORKER_URL + '?type=encounters', { headers: Auth.dmHeaders(), cache: 'no-store' });
+          const body = await r.json();
+          if (!r.ok || !Array.isArray(body)) throw new Error('HTTP ' + r.status);
+          serverArr = body.map(EncounterSchema.migrateInMemory);
+        } catch (e) { return fail('Could not load latest encounters before save — retrying in 10s', true); }
+        const local = new Map(state.encounters.map(x => [x.id, x]));
+        const merged = serverArr.filter(s => !deleted.has(s.id)).map(s => {
+          const l = dirty.has(s.id) && local.get(s.id);
+          if (!l) return s;
+          TRACKER_FIELDS.forEach(k => { l[k] = s[k]; });
+          if (!stat.has(s.id)) l.status = s.status;
+          return l;
         });
-        if (errs.length) {
-          console.warn('Local validation errors, refusing save:', errs);
-          const first = errs[0];
-          showBanner('Save blocked — ' + (first.field || 'encounter') + ': ' + first.message + ' (see console for full list)', 'warn');
-          return;
-        }
-
+        const have = new Set(merged.map(x => x.id));
+        dirty.forEach(id => { if (!have.has(id) && !deleted.has(id) && local.has(id)) merged.push(local.get(id)); });
+        const errs = merged.flatMap(e => EncounterSchema.validateEncounter(e).errors.map(x => ({ name: e.name, ...x })));
+        if (errs.length) return fail('Save blocked — "' + errs[0].name + '" ' + errs[0].field + ': ' + errs[0].message, false);
         const r = await API.dmPost('encounters', merged);
-        if (!r.ok) {
-          if (r.status === 0) {
-            console.warn('Save network error', r.body);
-            showBanner('Network error during save — retrying in 10s', 'warn');
-          } else {
-            console.warn('Save failed', r.status, r.body);
-            showBanner('Save failed (' + r.status + '). Retrying in 10s.', 'warn');
-          }
-          setTimeout(saveEncounters, 10000);
-          return;
-        }
-        state.encounters = merged;
-        // Do NOT call render() here — re-renders destroy focus / collapse <details>.
-        // The library and launchpad already reflect local edits via per-mutation
-        // updates (renderLibrary called from updateField on name/status; structural
-        // mutations call renderEditor explicitly). The save just persists.
-      } finally {
-        saveInFlight = false;
-      }
+        if (!r.ok) return fail('Save failed (' + (r.status || 'network') + '). Retrying in 10s.', true);
+        deleted.forEach(id => deletedIds.delete(id));
+        const now = new Map(state.encounters.map(x => [x.id, x]));
+        const next = merged.filter(m => !deletedIds.has(m.id)).map(m => dirtyIds.has(m.id) && now.get(m.id) || m);
+        const ids = new Set(next.map(x => x.id));
+        dirtyIds.forEach(id => { if (!ids.has(id) && now.has(id)) next.push(now.get(id)); });
+        state.encounters = next;
+        document.getElementById('error-banner')?.remove();
+        return true;
+      } finally { saveInFlight = false; }
     }
+
+    // Before leaving for another tool that reads this encounter from the server.
+    async function flushSave() {
+      clearTimeout(saveTimer);
+      while (saveInFlight) await new Promise(r => setTimeout(r, 100));
+      return dirtyIds.size || deletedIds.size ? saveEncounters() : true;
+    }
+    window.addEventListener('beforeunload', e => {
+      if (dirtyIds.size || deletedIds.size || saveInFlight) e.preventDefault();
+    });
 
     function showBanner(msg, kind) {
       let bar = document.getElementById('error-banner');
@@ -618,7 +627,7 @@
       obj[parts[parts.length - 1]] = value;
       e.updatedAt = new Date().toISOString();
       if (path === 'name' || path === 'status') renderLibrary();
-      if (path === 'status') renderLaunchpad();
+      if (path === 'status') { statusEdited.add(e.id); renderLaunchpad(); }
       scheduleSave();
     }
 
@@ -628,13 +637,13 @@
       const waves = e.tactical.waves.map((w, i) => `
         <div class="wave-row">
           <input type="number" min="1" max="50" value="${w.round}" placeholder="round"
-                 oninput="updateWave(${i}, 'round', parseInt(this.value, 10) || 1)" style="width:60px">
+                 title="Round it arrives" oninput="updateWave(${i}, 'round', Math.min(50, Math.max(1, parseInt(this.value, 10) || 1)))" style="width:60px">
           <select onchange="updateWave(${i}, 'pickKey', this.value)">
             <option value="">(none)</option>
             ${e.picks.map(p => `<option value="${p.pickKey}" ${w.pickKey === p.pickKey ? 'selected' : ''}>${escapeHtml(p.pickKey + ': ' + (p.id || '?'))}</option>`).join('')}
           </select>
           <input type="number" min="1" value="${w.count}" placeholder="count"
-                 oninput="updateWave(${i}, 'count', parseInt(this.value, 10) || 1)" style="width:60px">
+                 title="How many extra arrive, on top of the starting ones" oninput="updateWave(${i}, 'count', Math.max(1, parseInt(this.value, 10) || 1))" style="width:60px">
           <input type="text" value="${escapeHtml(w.fromDirection || '')}" placeholder="from direction"
                  oninput="updateWave(${i}, 'fromDirection', this.value)">
           <button class="btn btn--ghost btn--sm" onclick="removeWave(${i})" title="Remove wave">×</button>
@@ -658,7 +667,7 @@
           <div class="field"><label>Starting positions</label>
             <textarea oninput="updateField('tactical.startingPositions', this.value)">${escapeHtml(e.tactical.startingPositions)}</textarea>
           </div>
-          <div class="field"><label>Waves</label>
+          <div class="field"><label>Waves (round · monster · how many extra · from where)</label>
             <div id="waves-list">${waves || '<em>None — fight starts with all combatants.</em>'}</div>
             <button class="btn btn--ghost btn--sm" onclick="addWave()">+ Add wave</button>
           </div>
@@ -891,14 +900,14 @@
       }
     }
 
-    function runOnWarTable() {
+    async function runOnWarTable() {
       const e = currentEncounter();
-      if (!e) return;
+      if (!e || !(await flushSave())) return;   // the banner says why
       location.href = 'initiative-dm.html?stage=' + encodeURIComponent(e.id);
     }
-    function sendToCrucible() {
+    async function sendToCrucible() {
       const e = currentEncounter();
-      if (!e) return;
+      if (!e || !(await flushSave())) return;
       location.href = 'crucible-dm.html?from-encounter=' + encodeURIComponent(e.id);
     }
     function duplicateEncounter() {
@@ -913,6 +922,7 @@
       copy.lastOutcome = null;
       state.encounters.push(copy);
       state.selectedId = copy.id;
+      syncPicksFromEncounter();
       scheduleSave();
       render();
     }
@@ -920,22 +930,19 @@
       const e = currentEncounter();
       if (!e) return;
       e.status = 'archived';
+      statusEdited.add(e.id);
       scheduleSave();
       render();
     }
-    // Deletion semantics: this removes the encounter from local state and the
-    // next save POSTs the array without it. If another Anvil tab is open with
-    // the same encounter in its local state, that tab's next save will re-insert
-    // the encounter (re-fetch-and-splice merges local-wins). True durable
-    // deletion across tabs would require a tombstone field on the encounter
-    // record or a server-side delete endpoint. Acceptable limitation for a
-    // single-DM tool.
     function deleteEncounter() {
       const e = currentEncounter();
       if (!e) return;
       if (!confirm('Delete "' + (e.name || '(untitled)') + '" permanently?')) return;
       state.encounters = state.encounters.filter(x => x.id !== e.id);
+      deletedIds.add(e.id);
+      dirtyIds.delete(e.id);
       state.selectedId = null;
+      syncPicksFromEncounter();
       scheduleSave();
       render();
     }
@@ -1191,6 +1198,10 @@
       });
       // Ensure pickKeys are set.
       enc.picks = EncounterSchema.genPickKeys(enc.picks);
+      // A wave pointing at a removed monster would fail validation and block
+      // every later save.
+      const keys = new Set(enc.picks.map(p => p.pickKey));
+      (enc.tactical?.waves || []).forEach(w => { if (w.pickKey && !keys.has(w.pickKey)) w.pickKey = ''; });
       // Keep _BP.picks in sync with keyed version.
       _BP.picks = enc.picks.map(p => ({ ...p, expanded: _BP.picks.find(x => x.id === p.id)?.expanded || false }));
       enc.updatedAt = new Date().toISOString();
@@ -1249,7 +1260,9 @@
         p[field] = !!val;
       }
       syncPicksToEncounter();
-      encRenderPicks();
+      // Only quantity changes the row; rebuilding it on other fields would
+      // drop the cursor after every keystroke.
+      if (field === 'qty') encRenderPicks();
     }
 
     function encRemovePick(id) {

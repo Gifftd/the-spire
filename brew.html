@@ -202,9 +202,9 @@
     <div class="footer"><p class="footer-text">The Spire · The Cauldron</p></div>
   </main>
 
-  <script src="auth.js?v=2"></script>
-  <script src="spire-ui.js?v=1"></script>
-  <script src="spire-api.js?v=2"></script>
+  <script src="auth.js?v=3"></script>
+  <script src="spire-ui.js?v=2"></script>
+  <script src="spire-api.js?v=3"></script>
   <script>
     const WORKER_URL = API.WORKER_URL;
     const esc = UI.escapeHtml;
@@ -554,7 +554,8 @@
             body: JSON.stringify({ type:'record_recipe', characterId:c.characterId, code:c.code, ingredientIds: selected.slice(), potionId: p.id }) });
           const d = await r.json();
           if (r.ok && Array.isArray(d.recipes)){ recipes = d.recipes; renderRecipes(); if (d.learned) toast('✦ Recipe learned: ' + p.name); }
-        } catch {}
+          else throw new Error();
+        } catch { toast('Your potion is made, but the recipe was not recorded. Tell your DM so they can add it.', 'error'); }
       }
     }
 

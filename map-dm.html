@@ -768,11 +768,11 @@ body{overflow:hidden}
 
 </div>
 
-<script src="auth.js?v=2"></script>
-<script src="spire-api.js?v=2"></script>
-<script src="spire-ui.js?v=1"></script>
+<script src="auth.js?v=3"></script>
+<script src="spire-api.js?v=3"></script>
+<script src="spire-ui.js?v=2"></script>
 <script src="map-render.js?v=2"></script>
-<script src="npc-editor.js?v=2"></script>
+<script src="npc-editor.js?v=3"></script>
 <script src="encounter-schema.js?v=2"></script>
 <script>//<![CDATA[
 // ══════════════════════════════════════════════════════════════
@@ -884,14 +884,10 @@ function loadLocal() {
   } catch {}
 }
 
-// Save full DM data (including notes) to KV via the Worker
-async function saveToKV() {
-  try {
-    await dmPost({ type: 'map_data_dm', payload: worldData }, saveToKV);
-  } catch {
-    // Silently fail — localStorage is the fallback
-  }
-}
+// Saving full DM data (including notes) to KV: see doSaveNow().
+// False until the stored map has been read. Saving before that would replace
+// the real map with whatever this browser happens to have cached.
+let mapLoadOk = false;
 
 // Load full DM data from KV on startup
 async function loadFromKV() {
@@ -904,7 +900,8 @@ async function loadFromKV() {
     }
     if (!res.ok) return false;
     const d = await res.json();
-    if (d && d.locations && d.locations.length > 0) {
+    mapLoadOk = true;
+    if (d && Array.isArray(d.locations)) {
       worldData = d;
       if (!inSubMap()) data = worldData;
       return true;
@@ -914,9 +911,33 @@ async function loadFromKV() {
 }
 
 // Characters: save + load
-async function saveCharactersKV() {
-  await dmPost({ type: 'characters', payload: characters }, saveCharactersKV);
+// Both keys below are read again and merged right before each write, so only
+// the records edited here change. Returns true when saved; toasts when not.
+const _pendingEdits = {
+  characters: { changed: new Set(), deleted: new Set() },
+  journals:   { changed: new Set(), deleted: new Set() },
+};
+async function saveListKV(type, local, { changedId, deletedIds = [] } = {}) {
+  const p = _pendingEdits[type];
+  if (changedId) p.changed.add(changedId);
+  deletedIds.forEach(id => { p.deleted.add(id); p.changed.delete(id); });
+  const { ok, status, merged } = await API.dmPostMerged(type, type, local, {
+    changedIds: [...p.changed], deletedIds: [...p.deleted],
+  });
+  if (status === 401) {
+    Auth.logout();
+    window.location.replace('home.html?notice=' + encodeURIComponent('Your DM session expired — sign in again.'));
+    return null;
+  }
+  if (!ok) { toast('Not saved — check your connection and try again.', 'error'); return null; }
+  p.changed.clear(); p.deleted.clear();
+  return merged;
+}
+async function saveCharactersKV(meta) {
+  const merged = await saveListKV('characters', characters, meta);
+  if (merged) characters = merged;
   saveCharactersLocal();
+  return !!merged;
 }
 function saveCharactersLocal() {
   localStorage.setItem('dm_characters', JSON.stringify(characters));
@@ -946,9 +967,11 @@ function loadCharactersLocal() {
 }
 
 // Journals: save + load
-async function saveJournalsKV() {
-  await dmPost({ type: 'journals', payload: journals }, saveJournalsKV);
+async function saveJournalsKV(meta) {
+  const merged = await saveListKV('journals', journals, meta);
+  if (merged) journals = merged;
   saveJournalsLocal();
+  return !!merged;
 }
 function saveJournalsLocal() {
   localStorage.setItem('dm_journals', JSON.stringify(journals));
@@ -1002,13 +1025,19 @@ function loadTimelineLocal() {
 
 // ── NPCs: load + save ────────────────────────────────────────
 const _deletedNpcIds = new Set();
+// Edited since the last successful save: only these override the stored copy.
+const _changedNpcIds = new Set();
 async function saveNPCsKV(meta) {
   if (meta && meta.deletedId) _deletedNpcIds.add(meta.deletedId);
+  if (meta && meta.changedId) _changedNpcIds.add(meta.changedId);
   // Merge-before-write: local wins by id, remote-only NPCs (added in the
   // Chronicle Workshop or another tab) are kept, deletions applied.
   const { ok, status, merged } = await API.dmPostMerged('npcs', 'npcs', npcs, {
     deletedIds: [..._deletedNpcIds],
+    changedIds: meta ? [..._changedNpcIds] : null,
   });
+  // A failed delete puts the record back in the list, so forget the request.
+  if (!ok && meta && meta.deletedId) _deletedNpcIds.delete(meta.deletedId);
   if (status === 401) {
     Auth.logout();
     window.location.replace('home.html?notice=' + encodeURIComponent('Your DM session expired — sign in again.'));
@@ -1018,6 +1047,7 @@ async function saveNPCsKV(meta) {
     npcs.length = 0;           // adopt the merge in place — the shared NPC
     npcs.push(...merged);      // editor holds a reference to this array
     _deletedNpcIds.clear();
+    _changedNpcIds.clear();
   }
   saveNPCsLocal();
   return ok;
@@ -1080,7 +1110,7 @@ async function migrateNestedNPCs() {
           id: 'h' + Date.now() + Math.floor(Math.random()*1000),
           locationId: loc.id,
           activity: 'First recorded here',
-          date: new Date().toISOString().slice(0,10),
+          date: new Date().toLocaleDateString('en-CA'),
           note: 'Auto-migrated from nested location data.',
           dmOnly: true
         }],
@@ -1097,19 +1127,16 @@ async function migrateNestedNPCs() {
 }
 
 // Called after every edit — saves locally immediately, queues KV save
-let kvSaveTimer = null;
 function saveAll() {
   saveLocal();
-  clearTimeout(kvSaveTimer);
-  kvSaveTimer = setTimeout(saveToKV, 1500); // debounce KV writes
-  setPublishStatus('', 'Unsaved changes');
+  scheduleSave();   // the one debounced KV write
 }
 
 // ══════════════════════════════════════════════════════════════
 //  PUBLISH
 // ══════════════════════════════════════════════════════════════
 async function publishData() {
-  setSyncStatus('ing','⟳ Publishing…');
+  if (!mapLoadOk) { toast('The map did not load, so there is nothing safe to publish. Reload the page.', 'error'); return; }
   // Always publish the world root, regardless of whether we're currently
   // editing a sub-map. Strip dmNotes from every location AND from every
   // sub-map pin so private notes never reach the player payload.
@@ -1130,16 +1157,16 @@ async function publishData() {
   };
   try {
     const res = await dmPost({ type:'map_data', payload: playerData }, publishData);
-    if (res.ok) { setSyncStatus('ok','✦ Published'); setPublishStatus('ok','✦ Published to players'); }
-    else if (!res.needsToken) { setSyncStatus('fail','⚠ Failed'); setPublishStatus('fail','⚠ Publish failed'); }
-  } catch { setSyncStatus('fail','⚠ Offline'); setPublishStatus('fail','⚠ Could not reach server'); }
+    if (res.ok) { setPublishStatus('ok','✦ Published to players'); }
+    else if (!res.needsToken) { setPublishStatus('fail','⚠ Publish failed — players still see the previous map'); }
+  } catch { setPublishStatus('fail','⚠ Could not reach server'); }
 }
-function setSyncStatus(type, msg) { const el=document.getElementById('sync-status'); if (el) { el.className=`sync-status ${type}`; el.textContent=msg; } }
+function setSyncStatus(type, msg) {
+  if (msg && (type === 'ok' || type === 'fail')) toast(msg, type === 'ok' ? 'success' : 'error');
+}
 function setPublishStatus(type, msg) {
-  window.__unpublishedCount = (msg && /unpublished/i.test(msg)) ? (window.__unpublishedCount || 0) + 1 : 0;
   if (type === 'ok') window.__unpublishedCount = 0;
-  const el = document.getElementById('publish-status');
-  if (el) { el.className=`sync-status ${type}`; el.textContent=msg; }
+  setSyncStatus(type, msg);
   updateTopClusterPublish();
 }
 function updateTopClusterPublish() {
@@ -1355,7 +1382,11 @@ function buildMap() {
         buildMap();   // re-render so SVG overlay + pan math use the new dims
       } else {
         // Dims already correct — just fit the view to the freshly sized canvas
-        if (typeof resetMapView === 'function') resetMapView();
+        // — but only the first time, so edits don't throw away the DM's zoom.
+        if (window.__fittedMap !== data.world.mapImage) {
+          window.__fittedMap = data.world.mapImage;
+          resetMapView();
+        }
       }
     }, { once: true });
     canvas.appendChild(img);
@@ -1435,7 +1466,7 @@ function buildMap() {
         <div class="pin-marker"></div>
         <div class="pin-tail"></div>
       </div>
-      <div class="pin-label">${loc.name}${loc.visible===false?' 🙈':''}</div>
+      <div class="pin-label">${escapeHtml(loc.name)}${loc.visible===false?' 🙈':''}</div>
     `;
     attachPinGesture(pin, loc);
     pin.addEventListener('mouseenter', () => showPinInfo(loc));
@@ -1574,7 +1605,8 @@ function onMapClick(e) {
   // ── Place pin ─────────────────────────────────────────────
   if (placeMode) {
     if (e.target.closest('.pin') || e.target.closest('.zone') || e.target.closest('.poly-zone')) return;
-    openLocModal(null, Math.round(xPct*10)/10, Math.round(yPct*10)/10);
+    placeMode = false; updateModeUI();
+    addLocationAt(xPct, yPct);
   }
 }
 
@@ -1643,6 +1675,9 @@ function setupMapDrag() {
     if (e.target.closest('.pin, .zone, .poly-zone, .fp, .top-cluster, .bottom-strip, .ctx-menu, .map-controls')) return;
     isMapDragging=true; dragStartX=e.clientX; dragStartY=e.clientY; dragOriginX=mapX; dragOriginY=mapY;
   };
+  // buildMap() runs after every edit; these must only ever be added once.
+  if (container.__dragWired) return;
+  container.__dragWired = true;
   window.addEventListener('mousemove', e => {
     if (!isMapDragging) return;
     mapX=dragOriginX+(e.clientX-dragStartX); mapY=dragOriginY+(e.clientY-dragStartY); applyTransform();
@@ -1714,6 +1749,13 @@ function setSyncState(s) {
 
 async function doSaveNow() {
   if (!worldData) return;
+  if (!mapLoadOk) {
+    setSyncState('fail');
+    if (!doSaveNow.warned) toast('The map could not be loaded, so changes are not being saved. Reload the page.', 'error');
+    doSaveNow.warned = true;
+    return;
+  }
+  clearTimeout(doSaveNow.retry);
   setSyncState('saving');
   saveLocal();
   // Call dmPost directly (not saveToKV — which swallows errors) so we can
@@ -1726,13 +1768,18 @@ async function doSaveNow() {
       updateTopClusterPublish();
     } else {
       setSyncState('fail');
+      doSaveNow.retry = setTimeout(doSaveNow, 10000);
       console.warn('Auto-save: server rejected payload', res);
     }
   } catch (err) {
     setSyncState('fail');
+    doSaveNow.retry = setTimeout(doSaveNow, 10000);
     console.error('Auto-save failed', err);
   }
 }
+window.addEventListener('beforeunload', e => {
+  if (['pending', 'saving', 'fail'].includes(_saveState)) e.preventDefault();
+});
 const _debouncedSave = debounce(doSaveNow, 600);
 
 let scheduleSave = function() {
@@ -2394,6 +2441,7 @@ function renderCharacterInspector() {
       btn.addEventListener('click', () => {
         charInspTab = btn.dataset.ctab;
         renderCharacterInspector();
+        if (charInspTab === 'sheet') refreshSheets(c.id);
       });
     });
   }
@@ -2465,12 +2513,25 @@ let sheetWork = null;   // deep working copy for the character being edited
 
 function sheetUid(prefix) { return prefix + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 
+// Players edit their own sheet, so read it again each time it is opened.
+let sheetBase = null;   // sheetWork as loaded, to tell the DM's edits apart
+async function refreshSheets(charId) {
+  let arr = null;
+  try { arr = await API.dmGet('character_sheets'); } catch {}
+  if (!Array.isArray(arr)) { toast('Could not load the latest sheet.', 'error'); return; }
+  sheets = arr;
+  if (!sheetWork || sheetWork.id !== charId || JSON.stringify(sheetWork) !== sheetBase) return;
+  sheetWork = null;
+  _rerenderSheetTab();
+}
+
 function ensureSheetWork(c) {
   if (sheetWork && sheetWork.id === c.id) return sheetWork;
   const existing = sheets.find(x => x && String(x.id) === String(c.id));
   sheetWork = existing
     ? JSON.parse(JSON.stringify(existing))
     : { id: c.id, characterId: c.id, sections: [], updatedAt: null };
+  sheetBase = JSON.stringify(sheetWork);
   return sheetWork;
 }
 
@@ -2555,11 +2616,22 @@ function sheetSetFlag(i, flag, checked) {
 
 async function saveCharSheet() {
   if (!sheetWork) return;
+  // Sections the DM didn't touch take the stored copy, so a player's edit made
+  // while this was open survives.
+  let stored = null;
+  try { stored = await API.dmGet('character_sheets'); } catch {}
+  if (!Array.isArray(stored)) { toast('Sheet save failed — try again.', 'error'); return; }
+  const theirs = stored.find(x => x && String(x.id) === String(sheetWork.id));
+  const base = JSON.parse(sheetBase || '{}').sections || [];
+  if (theirs) sheetWork.sections = sheetWork.sections.map(sec => {
+    const was = base.find(b => b.id === sec.id), now = (theirs.sections || []).find(b => b.id === sec.id);
+    return was && now && JSON.stringify(was) === JSON.stringify(sec) ? JSON.parse(JSON.stringify(now)) : sec;
+  });
   sheetWork.updatedAt = new Date().toISOString();
   const idx = sheets.findIndex(x => x && String(x.id) === String(sheetWork.id));
   const record = JSON.parse(JSON.stringify(sheetWork));
   if (idx >= 0) sheets[idx] = record; else sheets.push(record);
-  const { ok, status, merged } = await API.dmPostMerged('character_sheets', 'character_sheets', sheets);
+  const { ok, status, merged } = await API.dmPostMerged('character_sheets', 'character_sheets', sheets, { changedIds: [sheetWork.id] });
   if (status === 401) {
     Auth.logout();
     window.location.replace('home.html?notice=' + encodeURIComponent('Your DM session expired — sign in again.'));
@@ -2567,6 +2639,8 @@ async function saveCharSheet() {
   }
   if (!ok) { toast('Sheet save failed — try again.', 'error'); return; }
   sheets.length = 0; sheets.push(...merged);
+  sheetBase = JSON.stringify(record);
+  _rerenderSheetTab();
   toast('Sheet saved.', 'success');
 }
 // ── Timeline inspector (READ-ONLY) ────────────────────────────
@@ -2689,8 +2763,12 @@ function renderLocationInspector() {
       .join('');
     tabs.querySelectorAll('.fp-tab').forEach(btn => {
       btn.addEventListener('click', () => {
+        // Each tab is its own form: keep this one's edits before swapping it.
+        const draft = editingLocId ? collectLocation() : null;
+        if (editingLocId && !draft) return;   // it said why
         locInspTab = btn.dataset.itab;
-        renderLocationInspector();   // re-render so .active updates too
+        if (draft && JSON.stringify(draft) !== locBaseline) saveLocation();
+        else renderLocationInspector();   // re-render so .active updates too
       });
     });
   }
@@ -3011,8 +3089,7 @@ function addCharacterV2() {
     dmNotes: ''
   };
   characters.push(newChar);
-  if (typeof scheduleSave === 'function') scheduleSave();
-  else if (typeof saveCharactersKV === 'function') saveCharactersKV();
+  saveCharactersKV({ changedId: newChar.id });
   renderFpLeftBody();
   selectCharacterV2(newChar.id);
 }
@@ -3126,7 +3203,7 @@ function setupPanelCollapse() {
 // ══════════════════════════════════════════════════════════════
 //  LOCATION MODAL
 // ══════════════════════════════════════════════════════════════
-function addLocation() { openLocModal(null, 50, 50); }
+function addLocation() { addLocationAt(50, 50); }
 
 function openLocModal(id, defaultX, defaultY) {
   editingLocId = id;
@@ -3176,7 +3253,9 @@ function openLocModal(id, defaultX, defaultY) {
     });
     nameInput.__slugWired = true;
   }
+  locBaseline = loc ? JSON.stringify(collectLocation(true)) : '';
 }
+let locBaseline = '';   // the open form as first shown, to tell if it was edited
 
 function closeLocModal() {
   // Task 17: #loc-modal was removed; null-guard so legacy callers (enterSubMap,
@@ -3231,10 +3310,31 @@ function newEncounterAtCurrentLocation() {
 // ────────────────────────────────────────────────────────────────
 
 function saveLocation() {
+  const locData = collectLocation();
+  if (!locData) return;
+  const id = locData.id;
+  const idx = data.locations.findIndex(l=>l.id===editingLocId);
+  if (idx>=0) data.locations[idx]=locData; else data.locations.push(locData);
+  selectedLocId=id; saveAll(); renderLocList(); if (typeof renderFpLeftBody === 'function') renderFpLeftBody(); buildMap();
+  closeLocModal();
+  // Re-render the inspector with the updated record (header may have new name/glyph).
+  if (selectedEntity && selectedEntity.type === 'location') {
+    selectedEntity.id = id;
+    renderInspector();
+  }
+}
+
+// Read the open form into a location record, or null (with a toast) if invalid.
+function collectLocation(quiet) {
+  const say = msg => { if (!quiet) toast(msg, 'error'); return null; };
   const $ = inspectorScope();
   const name = $.qs('loc-name').value.trim();
-  const id   = $.qs('loc-id').value.trim().replace(/[^a-z0-9-]/g,'');
-  if (!name||!id) { toast('Name and ID are required.'); return; }
+  // Generated ids look like loc_123: the underscore has to survive, or every
+  // save would change the id and break links from NPCs and the Chronicle.
+  const id   = $.qs('loc-id').value.trim().toLowerCase().replace(/[^a-z0-9_-]/g,'');
+  if (!name||!id) return say('Name and ID are required.');
+  if (id !== editingLocId && data.locations.some(l => l.id === id)) return say(`Another location already uses the ID “${id}”.`);
+  const pct = (field, was) => { const n = parseFloat($.qs(field).value); return Number.isFinite(n) ? n : (was ?? 50); };
   // Preserve existing sub-map data (pins, zones) — read sub-map fields from the
   // form only when at the world level. Pin records (inside a sub-map) can't have
   // sub-maps themselves in this phase.
@@ -3258,11 +3358,12 @@ function saveLocation() {
       subMap = null;
     }
   }
-  const locData = {
+  return {
+    ...existing,
     id, name,
     type:      $.qs('loc-type').value,
-    x:         parseFloat($.qs('loc-x').value)||50,
-    y:         parseFloat($.qs('loc-y').value)||50,
+    x:         pct('loc-x', existing.x),
+    y:         pct('loc-y', existing.y),
     visible:   $.qs('loc-visible').checked,
     shortDesc: $.qs('loc-shortDesc').value.trim(),
     lore:      $.qs('loc-lore').value.trim(),
@@ -3275,24 +3376,13 @@ function saveLocation() {
     visibleTo: tempVisibleTo.slice(),
     subMap:    subMap,
   };
-  const idx = data.locations.findIndex(l=>l.id===editingLocId);
-  if (idx>=0) data.locations[idx]=locData; else data.locations.push(locData);
-  selectedLocId=id; saveAll(); renderLocList(); if (typeof renderFpLeftBody === 'function') renderFpLeftBody(); buildMap();
-  closeLocModal();
-  // Re-render the inspector with the updated record (header may have new name/glyph).
-  if (selectedEntity && selectedEntity.type === 'location') {
-    selectedEntity.id = id;
-    renderInspector();
-  }
-  scheduleSave();
 }
 
 async function deleteLocation() {
   if (!editingLocId) return;
   if (!(await confirmDialog(`Delete ${data.locations.find(l=>l.id===editingLocId)?.name}?`))) return;
   data.locations=data.locations.filter(l=>l.id!==editingLocId);
-  selectedLocId=null; saveAll(); renderLocList(); if (typeof renderFpLeftBody === 'function') renderFpLeftBody(); buildMap(); closeLocModal();
-  scheduleSave();
+  selectedLocId=null; saveAll(); renderLocList(); closeLocModal(); closeInspector();
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -3334,8 +3424,8 @@ function renderQuestEditor() {
     const card=document.createElement('div'); card.className='item-card';
     card.innerHTML=`
       <div class="item-card-header"><span class="item-card-title">Quest hook ${i+1}</span><button class="item-card-del" onclick="removeQuest(${i})">✕</button></div>
-      <div class="field"><label>TITLE</label><input type="text" value="${q.title}" oninput="tempQuests[${i}].title=this.value" placeholder="The Missing Shipment…"></div>
-      <div class="field"><label>DESCRIPTION</label><textarea oninput="tempQuests[${i}].desc=this.value" rows="3" placeholder="What the players know or hear…">${q.desc}</textarea></div>
+      <div class="field"><label>TITLE</label><input type="text" value="${escapeHtml(q.title||'')}" oninput="tempQuests[${i}].title=this.value" placeholder="The Missing Shipment…"></div>
+      <div class="field"><label>DESCRIPTION</label><textarea oninput="tempQuests[${i}].desc=this.value" rows="3" placeholder="What the players know or hear…">${escapeHtml(q.desc||'')}</textarea></div>
     `;
     list.appendChild(card);
   });
@@ -3440,7 +3530,6 @@ function saveWorldSettings() {
 // ══════════════════════════════════════════════════════════════
 async function init() {
   // Show loading state
-  setSyncStatus('ing', '⟳ Loading map data…');
 
   // Try KV first (most up-to-date, works across devices)
   const kvLoaded = await loadFromKV();
@@ -3448,12 +3537,9 @@ async function init() {
   if (!kvLoaded) {
     // Fall back to localStorage (same browser/device)
     loadLocal();
-    setSyncStatus('', kvLoaded ? '' : '');
   } else {
     // KV loaded — sync localStorage to match
     saveLocal();
-    setSyncStatus('ok', '✦ Loaded from cloud');
-    setTimeout(() => setSyncStatus('', ''), 3000);
   }
 
   // Characters + journals + NPCs + timeline (cached locally first, then refreshed from KV)
@@ -3583,7 +3669,7 @@ async function saveCharacter() {
     if (idx < 0) return;
     characters[idx] = { ...characters[idx], name, player, code, dmNotes };
   }
-  await saveCharactersKV();
+  if (!(await saveCharactersKV({ changedId: editingCharId }))) return;
   const hdr2 = $.qs('char-detail-header'); if (hdr2) hdr2.textContent = 'EDIT CHARACTER';
   renderWhisperHistory(editingCharId);
   // Refresh v2 list + inspector header so the new name shows immediately.
@@ -3594,7 +3680,6 @@ async function saveCharacter() {
     if (hdrName) hdrName.textContent = name || '(unnamed)';
   }
   setSyncStatus('ok','✦ Character saved');
-  setTimeout(()=>setSyncStatus('',''), 2000);
 }
 
 function cancelCharEdit() {
@@ -3610,17 +3695,27 @@ async function deleteCharacter() {
   if (!c) return;
   if (!(await confirmDialog(`Delete ${c.name}? Their claim code will stop working and their whispers will also be removed.`))) return;
   const deletedId = editingCharId;
+  const theirWhispers = journals.filter(j => j.characterId === deletedId).map(j => j.id);
+  const before = characters;
   characters = characters.filter(x => x.id !== deletedId);
+  if (!(await saveCharactersKV({ deletedIds: [deletedId] }))) {
+    _pendingEdits.characters.deleted.delete(deletedId);
+    characters = before; saveCharactersLocal();
+    return;
+  }
   // also drop their journal entries
   journals = journals.filter(j => j.characterId !== deletedId);
-  // also strip from any location.visibleTo
-  data.locations.forEach(loc => {
-    if (Array.isArray(loc.visibleTo)) loc.visibleTo = loc.visibleTo.filter(id => id !== deletedId);
+  // Also strip them from visibleTo, except where they were the only one named:
+  // an empty list means "everyone", which would reveal the secret.
+  const scopes = [worldData.locations || [], ...(worldData.locations || []).map(l => l.subMap?.locations || [])];
+  scopes.flat().forEach(loc => {
+    if (!Array.isArray(loc.visibleTo)) return;
+    const rest = loc.visibleTo.filter(id => id !== deletedId);
+    if (rest.length) loc.visibleTo = rest;
   });
   editingCharId = null;
   const detail = document.getElementById('char-detail'); if (detail) detail.style.display = 'none';
-  await saveCharactersKV();
-  await saveJournalsKV();
+  if (theirWhispers.length) await saveJournalsKV({ deletedIds: theirWhispers });
   saveAll();
   // v2: drop the inspector and refresh the list.
   if (selectedEntity && selectedEntity.type === 'character' && selectedEntity.id === deletedId) closeInspector();
@@ -3637,7 +3732,6 @@ function copyCharCode() {
   if (!v) return;
   navigator.clipboard?.writeText(v);
   setSyncStatus('ok','Code copied');
-  setTimeout(()=>setSyncStatus('',''), 1500);
 }
 
 // Whispers composer
@@ -3651,16 +3745,20 @@ async function postWhisper() {
     id: 'w' + Date.now() + Math.floor(Math.random()*1000),
     characterId: editingCharId,
     title, body,
-    date: new Date().toISOString().slice(0,10),
+    date: new Date().toLocaleDateString('en-CA'),
     unread: true
   };
   journals.push(entry);
-  await saveJournalsKV();
+  if (!(await saveJournalsKV({ changedId: entry.id }))) {
+    // Keep what they typed; drop the unsent copy so a retry can't double it.
+    journals = journals.filter(j => j.id !== entry.id); saveJournalsLocal();
+    _pendingEdits.journals.changed.delete(entry.id);
+    return;
+  }
   if ($.qs('whisper-title')) $.qs('whisper-title').value = '';
   if ($.qs('whisper-body'))  $.qs('whisper-body').value = '';
   renderWhisperHistory(editingCharId);
   setSyncStatus('ok','✦ Whisper posted');
-  setTimeout(()=>setSyncStatus('',''), 2000);
 }
 
 function renderWhisperHistory(charId) {
@@ -3683,8 +3781,12 @@ function renderWhisperHistory(charId) {
 
 async function deleteWhisper(jid) {
   if (!(await confirmDialog('Delete this whisper? The player will no longer see it.'))) return;
+  const before = journals;
   journals = journals.filter(j => j.id !== jid);
-  await saveJournalsKV();
+  if (!(await saveJournalsKV({ deletedIds: [jid] }))) {
+    _pendingEdits.journals.deleted.delete(jid);
+    journals = before; saveJournalsLocal();
+  }
   if (editingCharId) renderWhisperHistory(editingCharId);
 }
 
@@ -3749,7 +3851,9 @@ function renderVisibleToChips() {
     wrap.innerHTML = '<div class="visibleto-empty">No characters created yet — set them up in the Players tab.</div>';
     return;
   }
-  wrap.innerHTML = characters.map(c => {
+  // Ids of deleted characters still restrict the entry, so show them.
+  const gone = tempVisibleTo.filter(id => !characters.some(c => c.id === id)).map(id => ({ id, name: 'Deleted character' }));
+  wrap.innerHTML = characters.concat(gone).map(c => {
     const on = tempVisibleTo.includes(c.id);
     return `<span class="visibleto-chip ${on?'on':''}" onclick="toggleVisibleTo('${c.id}')">${escapeHtml(c.name)}</span>`;
   }).join('');
@@ -3860,10 +3964,11 @@ function renderImportFileList() {
     el.className = 'import-file-item';
     el.innerHTML = `
       <span class="fi-icon">${icon}</span>
-      <span class="fi-name">${f.name}</span>
+      <span class="fi-name">${escapeHtml(f.name)}</span>
       <span class="fi-type ${typeClass}">${typeLabel}</span>
-      <button class="fi-del" onclick="removeImportFile('${f.name}')">✕</button>
+      <button class="fi-del">✕</button>
     `;
+    el.querySelector('.fi-del').onclick = () => removeImportFile(f.name);
     list.appendChild(el);
   });
 
@@ -4242,7 +4347,6 @@ function confirmImport() {
   if (replaced) parts.push(`${replaced} replaced`);
   if (skipped)  parts.push(`${skipped} skipped`);
   setSyncStatus('ok', `✦ Import done — ${parts.join(', ')}`);
-  setTimeout(() => setSyncStatus('', ''), 5000);
 }
 
 //]]></script>

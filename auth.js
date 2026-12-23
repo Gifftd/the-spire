@@ -78,23 +78,32 @@
     } catch { return { configured: false, error: true }; }
   }
 
+  // POST that never throws: a dead connection becomes a readable error
+  // instead of a login button that silently does nothing.
+  const OFFLINE = 'Could not reach the server. Check your connection and try again.';
+  async function post(url, init) {
+    try { return await fetch(url, init); } catch { return null; }
+  }
+
   async function dmSetup(username, password, masterToken) {
-    const r = await fetch(WORKER_URL, {
+    const r = await post(WORKER_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-DM-Token': masterToken || '' },
       body: JSON.stringify({ type: 'dm_setup', username, password })
     });
+    if (!r) return { ok: false, error: OFFLINE };
     let body = {}; try { body = await r.json(); } catch {}
     if (!r.ok || !body.ok) return { ok: false, error: body.error || ('HTTP ' + r.status) };
     return { ok: true };
   }
 
   async function dmLogin(username, password) {
-    const r = await fetch(WORKER_URL, {
+    const r = await post(WORKER_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ type: 'dm_login', username, password })
     });
+    if (!r) return { ok: false, error: OFFLINE };
     let body = {}; try { body = await r.json(); } catch {}
     if (!r.ok || !body.ok) return { ok: false, error: body.error || 'Invalid DM credentials.' };
     write({ role: 'dm', dm: { username, password } });
@@ -113,22 +122,26 @@
   }
 
   // ── Player auth ───────────────────────────────────────────────
+  // Always an array. `.failed` is set when the list couldn't be loaded, so
+  // login forms can say so instead of claiming there are no characters.
   async function characterList() {
+    const failed = Object.assign([], { failed: true });
     try {
       const r = await fetch(WORKER_URL + '?type=character_list', { cache: 'no-store' });
-      if (!r.ok) return [];
+      if (!r.ok) return failed;
       const list = await r.json();
-      return Array.isArray(list) ? list : [];
-    } catch { return []; }
+      return Array.isArray(list) ? list : failed;
+    } catch { return failed; }
   }
 
   async function playerLogin(characterId, code) {
     code = (code || '').toString().trim().toUpperCase();
-    const r = await fetch(WORKER_URL, {
+    const r = await post(WORKER_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ type: 'character_login', characterId, code })
     });
+    if (!r) return { ok: false, error: OFFLINE };
     let body = {}; try { body = await r.json(); } catch {}
     if (!r.ok || !body.ok) return { ok: false, error: body.error || 'Invalid character or code.' };
     write({ role: 'player', player: { characterId, code, name: body.character.name } });

@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>initiative-core tests</title></head>
+<body>
+<pre id="out"></pre>
+<script src="../initiative-core.js"></script>
+<script>
+const C = InitiativeCore;
+const log = m => document.getElementById('out').textContent += m + '\n';
+let failed = 0, passed = 0;
+function eq(actual, expected, label) {
+  const a = JSON.stringify(actual), e = JSON.stringify(expected);
+  if (a === e) { passed++; log('✓ ' + label); }
+  else { failed++; log('✗ ' + label + '\n    expected ' + e + '\n    actual   ' + a); }
+}
+const mk = (id, over) => C.normalize(Object.assign({ id, name: 'C' + id, type: 'enemy', init: 20 - id, hp: 10, maxHp: 10 }, over));
+const st = (list, activeIndex = 0, round = 1) => ({ combatants: list, activeIndex, round });
+
+// ── damage ──
+let c = mk(1, { tempHp: 5 });
+let r = C.applyDamage(c, 8);
+eq([c.hp, c.tempHp, r.absorbed], [7, 0, 5], 'temp HP soaks first');
+c = mk(1, { tempHp: 20, conditions: ['Concentration'] });
+eq(C.applyDamage(c, 8).concentrationDC, 10, 'soaked damage still forces a concentration save, min DC 10');
+c = mk(1, { hp: 100, maxHp: 100, conditions: ['Concentration'] });
+eq(C.applyDamage(c, 45).concentrationDC, 22, 'concentration DC is half damage, rounded down');
+c = mk(1, { hp: 100, maxHp: 100, conditions: ['Concentration'] });
+eq(C.applyDamage(c, 90).concentrationDC, 30, 'concentration DC caps at 30');
+c = mk(1, { conditions: ['Concentration'], condTimers: { Concentration: 3 } });
+r = C.applyDamage(c, 50);
+eq([r.downed, c.conditions, c.condTimers, r.concentrationDC], [true, [], {}, null], 'dropping to 0 ends concentration');
+c = mk(1, { type: 'pc', hp: 0 });
+C.applyDamage(c, 3);
+eq(c.deathSaves.fail, 1, 'damage at 0 HP is a failed death save');
+c = mk(1, { type: 'pc', hp: 4 });
+C.applyDamage(c, 14);
+eq(c.deathSaves.fail, 3, 'leftover damage >= max HP is instant death');
+c = mk(1, { type: 'pc', hp: 4 });
+C.applyDamage(c, 13);
+eq(c.deathSaves.fail, 0, 'leftover damage below max HP is not');
+c = mk(1, { type: 'pc', hp: 0, deathSaves: { ok: 1, fail: 2 }, dead: true });
+C.applyHeal(c, 99);
+eq([c.hp, c.dead, c.deathSaves], [10, false, { ok: 0, fail: 0 }], 'healing caps at max and clears death saves');
+
+// ── turn order ──
+let s = st([mk(1), mk(2, { hp: 0 }), mk(3)]);
+C.step(s, 1);
+eq(s.activeIndex, 2, 'next skips a defeated enemy');
+r = C.step(s, 1);
+eq([s.activeIndex, s.round, r.newRound], [0, 2, true], 'wrapping starts a new round');
+C.step(s, -1);
+eq([s.activeIndex, s.round], [2, 1], 'previous undoes the wrap');
+s = st([mk(1), mk(2)]);
+eq([C.step(s, -1).moved, s.activeIndex, s.round], [false, 0, 1], 'previous stops at round 1');
+s = st([mk(1), mk(2, { type: 'pc', hp: 0 })]);
+C.step(s, 1);
+eq(s.activeIndex, 1, 'a dying PC still gets a turn');
+s = st([mk(1), mk(2, { type: 'pc', hp: 0, deathSaves: { ok: 0, fail: 3 } }), mk(3)]);
+C.step(s, 1);
+eq(s.activeIndex, 2, 'a dead PC does not');
+s = st([mk(1, { hp: 0 }), mk(2, { hp: 0 })]);
+C.step(s, 1);
+eq(s.activeIndex, 1, 'all defeated: still advances, no infinite loop');
+s = st([mk(1)]);
+C.step(s, 1);
+eq([s.activeIndex, s.round], [0, 2], 'a lone combatant advances the round');
+
+// ── timers / reactions ──
+s = st([mk(1, { conditions: ['Stunned', 'Prone'], condTimers: { Stunned: 1 } }), mk(2, { reactionUsed: true })]);
+r = C.step(s, 1);
+eq([r.expired, s.combatants[0].conditions], [[{ name: 'C1', cond: 'Stunned' }], ['Prone']], 'timer expires at end of own turn; untimed stays');
+eq(s.combatants[1].reactionUsed, false, 'reaction refreshes at start of turn');
+
+// ── order edits keep the turn ──
+s = st([mk(1), mk(2), mk(3)], 1);
+C.remove(s, 1, true);
+eq([s.combatants[s.activeIndex].id, s.round], [2, 1], 'removing an earlier combatant keeps the turn');
+C.remove(s, 2, true);
+eq(s.combatants[s.activeIndex].id, 3, 'removing the active combatant passes the turn on');
+s = st([mk(1), mk(2)], 1);
+C.remove(s, 2, true);
+eq([s.activeIndex, s.round], [0, 2], 'removing the last-in-order active starts the next round');
+s = st([mk(3), mk(1), mk(2)], 0);
+C.sort(s);
+eq([s.combatants.map(x => x.id), s.combatants[s.activeIndex].id], [[1, 2, 3], 3], 'sort keeps the active combatant');
+C.insertByInit(s, mk(9, { init: 30 }));
+eq([s.combatants[0].id, s.combatants[s.activeIndex].id], [9, 3], 'insert by initiative keeps the active combatant');
+s = st([mk(1, { init: 10, initMod: 1 }), mk(2, { init: 10, initMod: 4 }), mk(3, { init: 10, initMod: 1, type: 'pc' })]);
+C.sort(s);
+eq(s.combatants.map(x => x.id), [2, 3, 1], 'ties: modifier, then PCs');
+
+// ── naming ──
+eq(C.nextNames('Goblin', 1, []), ['Goblin'], 'single: no number');
+eq(C.nextNames('Goblin', 2, []), ['Goblin 1', 'Goblin 2'], 'group: numbered');
+eq(C.nextNames('Goblin', 2, ['Goblin 1', 'Goblin 3', 'Goblin Boss 9']), ['Goblin 4', 'Goblin 5'], 'continues past existing numbers');
+eq(C.nextNames('Goblin', 1, ['Goblin']), ['Goblin 2'], 'second single is numbered');
+
+// ── player broadcast ──
+s = st([mk(1), mk(2, { hidden: true, name: 'Assassin', notes: 'secret' }), mk(3)], 1);
+let v = C.playerView(s, 'combat');
+eq(v.activeIndex, 0, 'hidden creature acting: players still see the previous one');
+eq(v.combatants[2], { id: 2, hidden: true }, 'hidden creature is an anonymous stub, listed last');
+eq(JSON.stringify(v).includes('Assassin'), false, 'hidden name never leaves the DM page');
+s = st([mk(1, { hidden: true }), mk(2), mk(3)], 0);
+eq(C.playerView(s, 'combat').activeIndex, -1, 'hidden creature first in round 1: nobody shown active');
+s.round = 2;
+v = C.playerView(s, 'combat');
+eq([v.activeIndex, v.round], [1, 1], 'hidden creature first in round 2: still the end of round 1 for players');
+s = st([mk(1, { hp: 1, maxHp: 300 })]);
+v = C.playerView(s, 'combat').combatants[0];
+eq([v.hpPct, v.hp, v.ac], [1, null, null], 'a sliver of HP is not 0%, and enemy HP/AC are withheld');
+
+log(failed ? `\n${failed} FAILED, ${passed} passed` : `\nALL PASS (${passed})`);
+</script>
+</body></html>

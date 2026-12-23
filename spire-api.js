@@ -67,7 +67,14 @@
   // full DM array; 'timeline' is the write type).
   // Pure merge: local wins by id, remote-only records kept, deletedIds
   // dropped. Ids compared as strings (numeric-id boundary rule).
-  function mergeById(remote, local, deletedIds) {
+  // `changedIds` (optional): the only local records this tab actually edited.
+  // When given, every OTHER shared id takes the remote copy, so a stale tab
+  // can't roll back records someone else changed. Records that exist only
+  // locally are kept unless changedIds says we didn't create them.
+  // `combine(remoteRec, localRec)` (optional) builds the winning record when a
+  // locally edited one also exists remotely (default: the local record).
+  function mergeById(remote, local, deletedIds, changedIds, combine) {
+    const changed = changedIds ? new Set([...changedIds].map(String)) : null;
     const deleted = new Set((deletedIds || []).map(String));
     const localById = new Map(local.map(x => [String(x.id), x]));
     const out = [];
@@ -75,22 +82,33 @@
     for (const r of remote) {
       const id = String(r.id);
       if (deleted.has(id)) continue;
-      if (localById.has(id)) { out.push(localById.get(id)); seen.add(id); }
+      if (localById.has(id)) {
+        const l = localById.get(id);
+        out.push(changed && !changed.has(id) ? r : combine ? combine(r, l) : l);
+        seen.add(id);
+      }
       else out.push(r);
     }
     for (const l of local) {
       const id = String(l.id);
-      if (!seen.has(id) && !deleted.has(id)) out.push(l);
+      if (!seen.has(id) && !deleted.has(id) && (!changed || changed.has(id))) out.push(l);
     }
     return out;
   }
 
   async function dmPostMerged(postType, getType, localArray, opts) {
-    let merged = localArray;
+    const { deletedIds = [], changedIds = null, combine = null } = opts || {};
+    // If the re-read fails, DON'T post: writing a possibly stale array over
+    // data we couldn't see is how records get lost. The caller reports a
+    // failed save and keeps its local copy.
+    let merged;
     try {
       const remote = await dmGet(getType);
-      if (Array.isArray(remote)) merged = mergeById(remote, localArray, (opts && opts.deletedIds) || []);
-    } catch { /* re-fetch failed — post the local array as-is */ }
+      if (!Array.isArray(remote)) throw new Error(`GET ${getType} did not return a list`);
+      merged = mergeById(remote, localArray, deletedIds, changedIds, combine);
+    } catch (e) {
+      return { ok: false, status: e.status || 0, body: { error: e.message }, merged: localArray };
+    }
     const res = await dmPost(postType, merged);
     return { ...res, merged };
   }
