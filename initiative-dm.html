@@ -928,9 +928,9 @@ button.sync-status { background: none; border: none; cursor: pointer; }
 <script src="auth.js?v=3"></script>
 <script src="spire-api.js?v=3"></script>
 <script src="spire-ui.js?v=2"></script>
-<script src="initiative-core.js?v=3"></script>
-<script src="crucible-parser.js?v=4"></script>
-<script src="initiative-turns.js?v=3"></script>
+<script src="initiative-core.js?v=4"></script>
+<script src="crucible-parser.js?v=5"></script>
+<script src="initiative-turns.js?v=4"></script>
 <script src="bestiary-merge.js?v=2"></script>
 <script src="encounter-schema.js?v=3"></script>
 <script>
@@ -1521,7 +1521,7 @@ function confirmCarryover() {
     const keepHp   = document.getElementById(`carry-hp-${c.id}`)?.checked   ?? false;
     const keepCond = document.getElementById(`carry-cond-${c.id}`)?.checked ?? false;
     if (!keepHp)   restoreFully(c);
-    if (!keepCond) { c.conditions = []; c.condTimers = {}; }
+    if (!keepCond) { c.conditions = []; c.condTimers = {}; c.condSaves = {}; c.condEnds = {}; }
     c.reactionUsed = false;
     delete c.res; delete c.initIn; delete c.ready;
   });
@@ -1667,7 +1667,7 @@ function duplicateCombatant(id) {
   if (!c) return;
   pushUndo('duplicate ' + c.name);
   const copy = Core.normalize({ ...c, id: uid(), hp: c.maxHp, tempHp: 0, dead: false,
-    conditions: [], condTimers: {}, deathSaves: null, reactionUsed: false, playerNotes: [], notes: '',
+    conditions: [], condTimers: {}, condSaves: {}, condEnds: {}, deathSaves: null, reactionUsed: false, playerNotes: [], notes: '',
     characterId: undefined, res: undefined, initIn: undefined, ready: undefined,
     name: Core.nextNames(c.name.replace(/ \d+$/, ''), 1, names())[0] });
   Core.keepingActive(state, () => state.combatants.splice(state.combatants.indexOf(c) + 1, 0, copy));
@@ -2395,7 +2395,7 @@ function changeHp(ids, amount, kind, type) {
       if (got) logEvent(`${c.name} heals ${got}`);
       return;
     }
-    const r = T.resolveDamage(monsterOf(c), [{ amount, type }], { half: kind === 'half' });
+    const r = T.resolveDamage(monsterOf(c), [{ amount, type }], { half: kind === 'half', petrified: c.conditions.includes('Petrified') });
     const note = r.notes.length ? ` (${r.notes.join(', ')})` : '';
     logEvent(`${c.name} takes ${r.total}${type ? ' ' + type : ''}${note}`);
     if (note) UI.toast(`${c.name} takes ${r.total}${note}`);
@@ -2537,6 +2537,14 @@ function toggleCondition(id, cond) {
   logEvent(on ? `${c.name} is no longer ${cond}` : `${c.name}: ${cond}`);
   commit();
 }
+// How a condition ends, in words; '' when nothing is recorded.
+function condWhen(c, cond) {
+  const s = (c.condSaves || {})[cond], e = (c.condEnds || {})[cond], n = c.condTimers[cond];
+  if (n) return `for ${n} more of their turns`;
+  if (s) return `save ends (DC ${s.dc} ${s.ability.toUpperCase()} at the end of each turn)`;
+  if (e) return `until the ${e.at} of ${e.name}'s next turn`;
+  return '';
+}
 function setConditionTimer(id, cond, raw) {
   const c = byId(id); if (!c) return;
   const n = parseInt(raw, 10);
@@ -2658,7 +2666,7 @@ function resetAllPCHp() {
 
 function clearAllPCConditions() {
   pushUndo('clear party conditions');
-  state.combatants.filter(c => c.type === 'pc').forEach(c => { c.conditions = []; c.condTimers = {}; });
+  state.combatants.filter(c => c.type === 'pc').forEach(c => { c.conditions = []; c.condTimers = {}; c.condSaves = {}; c.condEnds = {}; });
   commit();
 }
 
@@ -2823,7 +2831,7 @@ function updateCard(card, c, idx) {
     (c.ready && inCombat ? '<span class="cond-chip is-ready">Ready</span>' : '')
     + (asking && c.type === 'pc' ? `<span class="cond-chip${c.initIn ? ' is-ready' : ''}">${c.initIn ? 'Initiative in' : 'Waiting for initiative'}</span>` : '')
     + (dying ? `<span class="cond-chip is-saves">Death saves ✓${c.deathSaves.ok} ✗${c.deathSaves.fail}</span>` : '')
-    + c.conditions.map(cond => `<span class="cond-chip">${escapeHtml(cond)}${c.condTimers[cond] ? ' · ' + c.condTimers[cond] : ''}</span>`).join(''));
+    + c.conditions.map(cond => `<span class="cond-chip" title="${escapeHtml(condWhen(c, cond))}">${escapeHtml(cond)}${c.condTimers[cond] ? ' · ' + c.condTimers[cond] : (c.condSaves || {})[cond] ? ' · save' : ''}</span>`).join(''));
 
   const run = q('.run-btn');
   if (run) run.style.display = inCombat ? '' : 'none';
@@ -2858,7 +2866,7 @@ function updateCard(card, c, idx) {
   });
   setHTML(q('.timer-row'), c.conditions.map(cond =>
     `<label title="Ends after this many of their own turns. Blank = until removed.">${escapeHtml(cond)}
-      <input class="exp-input" type="number" min="1" placeholder="∞" data-timer="${escapeHtml(cond)}"> turns</label>`).join(''));
+      <input class="exp-input" type="number" min="1" placeholder="∞" data-timer="${escapeHtml(cond)}"> turns${c.condTimers[cond] || !condWhen(c, cond) ? '' : ` <span class="tp-dim">${escapeHtml(condWhen(c, cond))}</span>`}</label>`).join(''));
   card.querySelectorAll('[data-timer]').forEach(el => setValue(el, c.condTimers[el.dataset.timer] || ''));
 
   setHTML(q('.player-notes-slot'), playerNotesHTML(c));
@@ -3125,6 +3133,7 @@ function openSave(c, it) {
     name: it ? it.label : '', ability: it ? it.ability : 'dex', dc: it ? String(it.dc || '') : lastCustomDc,
     half: it ? it.half : true, auto: !!(it && it.auto),
     cond: it && it.condition ? stdCondition(it.condition) : '', condOn: true,
+    also: it ? (it.also || []).map(stdCondition) : [], lasts: it ? it.lasts : null,
     parts: it ? rollSaveParts(it) : [{ type: '', amount: '', when: '', on: true }],
     rows: [],
   };
@@ -3135,6 +3144,12 @@ function openHeal(c, it) {
   const h = it.heal;
   act = { type: 'heal', src: c.id, key: it.key, temp: !!h.temp, tgts: h.target === 'self' ? [c.id] : [],
     amount: String(h.dice ? T.rollDice(h.dice) + (h.mod || 0) : h.flat || 0) };
+}
+// Put conditions on t from src's action, with how they end.
+function impose(t, names, src, o) {
+  const m = monsterOf(t), now = state.combatants[state.activeIndex];
+  return Core.addConditions(t, names.filter(x => x && !T.immuneTo(m, x)),
+    { ...o, src, onTurn: now === t, srcOnTurn: !!src && now === src });
 }
 function stdCondition(x) {
   return STD_CONDITIONS.find(s => s.toLowerCase() === String(x).toLowerCase()) || cap(String(x));
@@ -3160,7 +3175,7 @@ function attackState() {
   const result = act.override || (known ? T.attackResult(d20, it.toHit, t.ac, auto.autoCrit) : null);
   const crit = result === 'crit';
   const parts = act.parts.map(p => ({ ...p, amount: p.typed !== null ? p.typed : String(p.base + (crit ? p.crit : 0)) }));
-  const dmg = T.resolveDamage(monsterOf(t), parts.filter(p => p.on), { scale: act.scale === '' ? null : +act.scale });
+  const dmg = T.resolveDamage(monsterOf(t), parts.filter(p => p.on), { scale: act.scale === '' ? null : +act.scale, petrified: t.conditions.includes('Petrified') });
   return { src, it, t, auto, d20, known, result, crit, parts, dmg };
 }
 function payFor(src, key) {
@@ -3181,11 +3196,12 @@ function applyAttack() {
     line += s.dmg.total ? ` for ${s.dmg.total}` : ', no damage';
     if (s.dmg.notes.length) line += ` (${s.dmg.notes.join(', ')})`;
   }
-  const cond = hit && it.rider && act.condOn ? stdCondition(it.rider.condition) : '';
-  if (cond) line += `, ${cond.toLowerCase()}`;
+  const rider = it.rider, conds = hit && rider && act.condOn
+    ? [rider.condition].concat(rider.alsoSave ? [] : rider.also || []).map(stdCondition) : [];
+  if (conds.length) line += `, ${conds.join(' and ').toLowerCase()}`;
   logEvent(line);
   if (hit) {
-    if (cond && !t.conditions.includes(cond)) t.conditions.push(cond);
+    if (conds.length) impose(t, conds, src, { lasts: rider.lasts, dc: rider.saveDc, ability: rider.saveAbility });
     if (s.dmg.total) hurt(t, s.dmg.total, { crit: s.crit, types: s.parts.filter(p => p.on && +p.amount > 0).map(p => p.type) });
   }
   const { mode: m, choices, multi } = act, swings = act.swings ? act.swings - 1 : 0;
@@ -3231,7 +3247,7 @@ function saveRowState(row) {
   const parts = act.parts.filter(p => p.on);
   let dmg = { total: 0, notes: [] };
   if (result === 'fail' || (result === 'save' && act.half)) {
-    dmg = T.resolveDamage(m, parts, { half: result === 'save', scale: row.scale === '' ? null : +row.scale });
+    dmg = T.resolveDamage(m, parts, { half: result === 'save', scale: row.scale === '' ? null : +row.scale, petrified: c.conditions.includes('Petrified') });
   }
   const condHits = result === 'fail' && act.cond && act.condOn;
   const immune = condHits && T.immuneTo(m, act.cond);
@@ -3252,13 +3268,32 @@ function applySave() {
     const bits = [r.row.lr ? 'uses Legendary Resistance' : act.auto ? 'is hit' : r.result === 'fail' ? 'fails' : r.result === 'save' ? 'saves' : 'is unaffected'];
     if (r.row.lr) T.resources(r.c).resist++;
     if (r.dmg.total) bits.push(`takes ${r.dmg.total}` + (r.dmg.notes.length ? ` (${r.dmg.notes.join(', ')})` : ''));
-    if (r.cond) bits.push(r.cond.toLowerCase());
+    if (r.cond) bits.push([r.cond].concat(act.also || []).join(' and ').toLowerCase());
     logEvent(`${r.c.name} ${bits.join(', ')}`);
-    if (r.cond && !r.c.conditions.includes(r.cond)) r.c.conditions.push(r.cond);
+    if (r.cond) impose(r.c, [r.cond].concat(act.also || []), src, { lasts: act.lasts, dc: parseInt(act.dc, 10) || null, ability: act.ability });
     if (r.dmg.total) hurt(r.c, r.dmg.total, { types });
   });
   UI.toast(`${name}: ${rows.filter(r => r.result === 'fail').length} of ${rows.length} failed`);
   act = null;
+  commit();
+}
+
+// The end-of-turn save against a "save ends" condition.
+function repeatSave(c, cond, roll) {
+  const s = (c.condSaves || {})[cond];
+  if (!s) return;
+  let text = `${c.name} saves and is no longer ${cond.toLowerCase()}`, ok = true;
+  if (roll) {
+    const sm = T.saveMode(c, s.ability), d = sm.autoFail ? null : T.rollD20(sm.mode).d20;
+    const total = d === null ? null : d + T.saveBonus(monsterOf(c), s.ability);
+    ok = total !== null && total >= s.dc;
+    text = ok ? `${c.name} saves (${total}) and is no longer ${cond.toLowerCase()}`
+      : `${c.name} fails the save against ${cond.toLowerCase()} (${total === null ? sm.autoFail + ': automatic' : total + ' vs DC ' + s.dc})`;
+  }
+  pushUndo(`${c.name}'s save against ${cond}`);
+  if (ok) Core.removeCondition(c, cond);
+  logEvent(text);
+  UI.toast(text);
   commit();
 }
 
@@ -3356,9 +3391,9 @@ function attackHTML() {
     html += `<div class="tp-row"><span class="tp-dim">Damage</span>${partsHTML(s.parts, 'dmg')}
       ${pick('scale', act.scale, SCALES, 'Damage taken')}</div>`;
     if (it.rider) {
-      const need = it.rider.saveAbility && it.rider.condition !== 'grappled' ? ` (if they fail${it.rider.saveDc ? ` DC ${it.rider.saveDc}` : ''} ${it.rider.saveAbility.toUpperCase()})`
+      const need = !it.rider.auto && it.rider.saveAbility && it.rider.condition !== 'grappled' ? ` (if they fail${it.rider.saveDc ? ` DC ${it.rider.saveDc}` : ''} ${it.rider.saveAbility.toUpperCase()})`
         : it.rider.saveDc ? ` (escape DC ${it.rider.saveDc})` : '';
-      html += `<label class="tp-check"><input type="checkbox" data-m="condOn" ${act.condOn ? 'checked' : ''}> ${escapeHtml(stdCondition(it.rider.condition) + need)}</label>`;
+      html += `<label class="tp-check"><input type="checkbox" data-m="condOn" ${act.condOn ? 'checked' : ''}> ${escapeHtml([it.rider.condition].concat(it.rider.alsoSave ? [] : it.rider.also || []).map(stdCondition).join(' and ') + need)}</label>`;
     }
   }
   const label = !s.result ? 'Enter the d20' : s.result === 'miss' ? 'Miss — next' : `Apply ${s.dmg.total} to ${s.t.name}`;
@@ -3386,7 +3421,7 @@ function saveHTML() {
   if (custom) {
     html += `<div class="tp-row"><span class="tp-dim">On a failure</span>${pick('cond', act.cond, [['', 'no condition']].concat(STD_CONDITIONS.concat(state.customConditions).map(x => [x, x])), 'Condition on a failure')}</div>`;
   } else if (act.cond) {
-    html += `<label class="tp-check"><input type="checkbox" data-m="condOn" ${act.condOn ? 'checked' : ''}> ${escapeHtml(act.cond)} on a failure</label>`;
+    html += `<label class="tp-check"><input type="checkbox" data-m="condOn" ${act.condOn ? 'checked' : ''}> ${escapeHtml([act.cond].concat(act.also || []).join(' and '))} on a failure</label>`;
   }
   const targets = foes(src);
   html += `<div class="tp-row"><span class="tp-dim">Who is in it?</span>${targets.map(t => chip('row', t.id, t.name, act.rows.some(r => r.id === t.id))).join('')}
@@ -3456,6 +3491,16 @@ function panelHTML(c) {
 
   // Anyone who may act between turns, so legendary actions aren't forgotten.
   const between = betweenTurns(c).map(b => chip('switch', b.c.id, b.c.name, false, b.what)).join('');
+  const stopped = Core.cannotAct(c);
+  if (stopped) html += `<div class="tp-row"><span class="tp-warn">${escapeHtml(stopped)}: no actions, bonus actions or reactions${active ? ' this turn' : ''}.</span></div>`;
+  if (active) {
+    html += c.conditions.filter(x => (c.condSaves || {})[x]).map(x => {
+      const s = c.condSaves[x], bonus = T.saveBonus(monsterOf(c), s.ability);
+      return `<div class="tp-row"><span class="tp-dim">End of turn: DC ${s.dc} ${s.ability.toUpperCase()} save against ${escapeHtml(x)}</span>
+        ${bonus === null ? '' : `<button type="button" class="btn btn-ghost btn-sm" data-p="condroll" data-v="${escapeHtml(x)}">🎲 Roll ${signed(bonus)}</button>`}
+        <button type="button" class="btn btn-ghost btn-sm" data-p="condsaved" data-v="${escapeHtml(x)}">Saved</button></div>`;
+    }).join('');
+  }
   if (between) html += `<div class="tp-row"><span class="tp-dim">Can act after this turn</span>${between}</div>`;
   if (panelFolded) return html;
 
@@ -3541,6 +3586,7 @@ panelEl.addEventListener('click', e => {
     case 'link':    linkStatblock(c.id); return;
     case 'retry':   retryKits(); return;
     case 'regen':   applyRegen(c); return;
+    case 'condroll': case 'condsaved': repeatSave(c, v, b.dataset.p === 'condroll'); return;
     case 'target':  rollAttackOn(id); break;
     case 'swap':    act.key = v; if (act.payer && itemOf(byId(act.src), act.payer)?.kind === 'attack') act.payer = v; if (act.tgt !== null) rollAttackOn(act.tgt); break;
     case 'result':  act.override = v; break;

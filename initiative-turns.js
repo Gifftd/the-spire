@@ -101,7 +101,7 @@
         it.rider = p.rider || null;
         // Apply by default only what a plain hit always does.
         const main = body.slice(Math.max(0, body.search(/\bhit:/i))).split(/\.(?:\s|$)/)[0].toLowerCase();
-        it.riderSure = !!it.rider && !it.rider.saveAbility && main.includes(String(it.rider.condition).toLowerCase())
+        it.riderSure = !!it.rider && !!it.rider.auto && main.includes(String(it.rider.condition).toLowerCase())
           || !!it.rider && it.rider.condition === 'grappled';
       } else if (p.kind === 'save') {
         it.kind = 'save';
@@ -111,6 +111,8 @@
         it.damage = tagConditional(body, Array.isArray(p.damageOnFail) ? p.damageOnFail : []);
         it.half = !!p.halfOnSave;
         it.condition = p.condition || null;
+        it.also = p.also || [];
+        it.lasts = p.lasts || null;
       } else if (p.kind === 'heal' && p.heal) {
         it.kind = 'heal';
         it.heal = p.heal;
@@ -134,7 +136,7 @@
       return [it, ...p.menu.filter(o => o.kind === 'save').map(o => ({
         key: it.key + ': ' + o.sourceActionName, group, name: o.sourceActionName, label: o.sourceActionName, body: '',
         kind: 'save', cost: 1, limit: null, auto: !!o.autoHit, ability: o.saveAbility || 'dex', dc: o.saveDc || null,
-        damage: (o.damageOnFail || []).map(d => ({ ...d, when: '' })), half: !!o.halfOnSave, condition: o.condition || null,
+        damage: (o.damageOnFail || []).map(d => ({ ...d, when: '' })), half: !!o.halfOnSave, condition: o.condition || null, also: o.also || [], lasts: o.lasts || null,
       }))];
     });
 
@@ -279,7 +281,7 @@
     has(target, 'Prone').forEach(() => (range === 'ranged' ? down : up).push('target prone'));
     return {
       mode: up.length && down.length ? 0 : up.length ? 1 : down.length ? -1 : 0,
-      why: up.concat(down),
+      why: up.concat(down).concat(has(attacker, 'Grappled').map(() => 'attacker grappled: disadvantage unless the target is holding them')),
       // Assumes a melee attacker is within 5 feet.
       autoCrit: range !== 'ranged' && has(target, 'Paralyzed', 'Unconscious').length > 0,
     };
@@ -334,10 +336,14 @@
   function resolveDamage(monster, parts, opts) {
     const o = opts || {}, notes = [];
     let total = 0;
+    // Petrified: resistance to everything, unless the DM set the amount.
+    const stone = o.petrified && (o.scale === undefined || o.scale === null);
+    if (stone) notes.push('petrified: resists all damage');
     parts.forEach(p => {
       const amt = Math.max(0, Math.floor(+p.amount || 0));
       if (!amt) return;
       const d = o.scale === undefined || o.scale === null ? defence(monster, p.type) : { mult: o.scale, note: '' };
+      if (stone && d.mult > 0) d.mult = d.mult > 1 ? 1 : 0.5;
       if (d.note && !notes.includes(d.note)) notes.push(d.note);
       total += Math.floor((o.half ? Math.floor(amt / 2) : amt) * d.mult);
     });

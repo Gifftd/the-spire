@@ -290,11 +290,11 @@ test('parseAllMonsterActions: writes parsedActions[] keyed by source name', () =
   assertEq(monster.parsedActions[1].kind, 'utility');      // "Disengages." → mechanics-free, classified
 });
 // ─────────── v3.6: on-hit rider conditions (attacks only) ───────────
-test('Rider: attack + "grappled (escape DC 14)" → grappled STR rider', () => {
+test('Rider: attack + "grappled (escape DC 14)" → grappled by the hit alone, escape DC kept', () => {
   const body = 'Melee Attack Roll: +7, reach 5 ft. Hit: 10 (2d6 + 3) Bludgeoning damage. The target is grappled (escape DC 14).';
   const out = CrucibleParser.parseAction('Tentacle', body, null, 3);
   assertEq(out.kind, 'attack');
-  assertEq(out.rider, { condition:'grappled', saveAbility:'str', saveDc:14, duration:99 });
+  assertEq(out.rider, { condition:'grappled', saveAbility:'str', saveDc:14, duration:99, auto:true, escapeDc:14 });
 });
 test('Rider: attack + "or be knocked prone" → prone STR rider (dur 99)', () => {
   const body = 'Melee Attack Roll: +6, reach 10 ft. Hit: 8 (1d10 + 3) Bludgeoning damage, and the target must succeed on a DC 13 Strength saving throw or be knocked prone.';
@@ -306,7 +306,8 @@ test('Rider: 2024 "has the poisoned condition" with a save clause DC', () => {
   const body = 'Melee Attack Roll: +5, reach 5 ft. Hit: 6 (1d6 + 3) Piercing damage. The target has the Poisoned condition until it succeeds on a DC 12 Constitution saving throw at the end of its turns.';
   const out = CrucibleParser.parseAction('Stinger', body, null, 3);
   assertEq(out.kind, 'attack');
-  assertEq(out.rider, { condition:'poisoned', saveAbility:'con', saveDc:12, duration:1 });
+  assertEq(out.rider, { condition:'poisoned', saveAbility:'con', saveDc:null, duration:1, auto:true,
+    lasts:{ ends:'save', saveAbility:'con', saveDc:12 } });
 });
 test('Rider: plain attack has no rider (undefined/null, output unchanged)', () => {
   const body = 'Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Bludgeoning damage.';
@@ -728,6 +729,48 @@ test('a random menu of rays is read ray by ray, not summed', () => {
   const p = CrucibleParser.parseAction('Test Rays', 'It shoots one of the following rays at a target within 90 feet (roll 1d3): • Hot Ray. Dexterity Saving Throw: DC 12. Failure: 7 (2d6) Fire damage. • Cold Ray. Constitution Saving Throw: DC 13. Failure: 9 (2d8) Cold damage. • Sleep Ray. Wisdom Saving Throw: DC 14. Failure: The target has the Unconscious condition.');
   assertEq([p.kind, p.range, p.damageOnFail.length, p.menu.length].join(), 'save,18,0,3');
   assertEq(p.menu.map(o => [o.sourceActionName, o.saveDc, o.range, o.damageOnFail.length].join(':')).join(), 'Hot Ray:12:18:1,Cold Ray:13:18:1,Sleep Ray:14:18:0');
+});
+
+// ─────────── Which conditions are imposed, and for how long ───────────
+const imposed = t => CrucibleParser.imposedConditions(t).join();
+test('imposedConditions: outcomes count, descriptions do not', () => {
+  assertEq(imposed('The target has the Prone condition.'), 'prone');
+  assertEq(imposed('The target has the Deafened and Frightened conditions until the end of its next turn.'), 'deafened,frightened');
+  assertEq(imposed('Each enemy who can hear it must succeed on a DC 13 Wisdom saving throw or be frightened for 1 minute.'), 'frightened');
+  assertEq(imposed('One creature within 5 feet that has the Prone condition.'), '');
+  assertEq(imposed('One creature that is Charmed or Grappled by it takes 10 damage.'), '');
+  assertEq(imposed('If the target is frightened, the target falls prone.'), '');
+  assertEq(imposed('If this reduces the target to 0 hit points, it is poisoned for 1 hour.'), '');
+});
+test('saveConditions: only the failure clause', () => {
+  const c = CrucibleParser.saveConditions('Dexterity Saving Throw: DC 16, one creature that has the Prone condition. Failure: 16 (2d10 + 5) Bludgeoning damage. Success: Half damage.');
+  assertEq(c.condition, null);
+});
+test('detectLasts: whose turn, and saves', () => {
+  const ends = t => { const l = CrucibleParser.detectLasts(t); return [l.ends, l.rounds].filter(x => x != null).join(':'); };
+  assertEq(ends('has the Poisoned condition until the end of its next turn'), 'targetEnd');
+  assertEq(ends('has the Charmed condition until the start of the thing’s next turn'), 'sourceStart');
+  assertEq(ends('frightened for 1 minute (save ends at end of turn)'), 'save');
+  assertEq(ends('stunned for 1 round'), 'rounds:1');
+  assertEq(ends('blinded for 1 minute'), 'rounds:10');
+  assertEq(ends('poisoned for 1 hour'), 'fight');
+});
+test('rider: size limit, charge, and a second save for what follows the grapple', () => {
+  const r = CrucibleParser.detectRider('Hit: 6 (1d8 + 2) Cold damage. A Medium or smaller target has the Grappled condition (escape DC 13). It then makes a DC 14 Constitution saving throw or be paralyzed until the end of its next turn.');
+  assertEq([r.condition, r.auto, r.maxSize, r.escapeDc, r.also.join(), r.alsoSave.saveDc].join('|'), 'grappled|true|2|13|paralyzed|14');
+  assertEq(CrucibleParser.detectRider('Hit: 9 damage. If it moved 20+ feet straight toward the target, the target has the Prone condition.').charge, 4);
+});
+test('legendary actions: uses, costs, moves and which attack', () => {
+  const m = { abilities: {}, actions: [{ name: 'Rend', body: 'Melee Attack Roll: +9, reach 10 ft. Hit: 12 (2d6 + 5) Slashing damage.' }],
+    traits: [{ name: 'Legendary Resistance (3/Day, or 4/Day in Lair)', body: '' }],
+    legendaryActions: [{ name: 'Legendary Action Uses: 3 (4 in Lair)', body: '' },
+      { name: 'Pounce', body: 'The dragon moves up to half its Speed, and it makes one Rend attack.' },
+      { name: 'Blast (Costs 2 Actions)', body: 'Each creature within 15 feet of it must succeed on a DC 17 Dexterity saving throw or take 11 (2d6 + 4) Bludgeoning damage and be knocked prone.' },
+      { name: 'Hex', body: 'It uses Spellcasting to cast a spell. It can’t take this action again until the start of its next turn.' }] };
+  CrucibleParser.parseAllMonsterActions(m);
+  const L = m.parsedLegendary;
+  assertEq([m.legendaryResist, L.uses, L.options.map(o => [o.name, o.cost, o.move || 0, o.attack || '-', o.action ? o.action.shape : '-', !!o.once, !!o.unsimulated].join(':')).join(' ')].join('|'),
+    '3|3|Pounce:1:0.5:Rend:-:false:false Blast:2:0:-:emanation:false:false Hex:1:0:-:-:true:true');
 });
 </script>
 </body>

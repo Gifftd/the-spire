@@ -125,6 +125,11 @@
     .tactical-board .terrain-cover text { fill: #f0e6c8; font-family: var(--font-display);
                                            font-size: 0.55rem; pointer-events: none; }
 
+    .random-fight { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.6rem; }
+    .random-fight label { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--c-ink-faint); font-size: 0.8rem; }
+    .random-fight select { width: auto; }
+    .random-note { flex-basis: 100%; font-size: 0.85rem; color: var(--c-ink); }
+    .random-note:empty { display: none; }
     .terrain-paint { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.5rem;
                      background: var(--c-bg); border: 1px solid var(--c-border); border-radius: 4px;
                      margin-bottom: 0.5rem; }
@@ -227,6 +232,14 @@
 
   <section class="pane" id="pane-encounter">
     <h2 class="section-heading">ENCOUNTER</h2>
+    <div id="random-fight" class="random-fight">
+      <button type="button" class="btn btn--primary" id="btn-random-fight">🎲 Random fight</button>
+      <label>Difficulty <select id="random-difficulty" class="pc-input">
+        <option value="">any</option><option value="easy">easy</option>
+        <option value="standard" selected>standard</option><option value="hard">hard</option></select></label>
+      <label>Terrain <select id="random-theme" class="pc-input"><option value="">any</option></select></label>
+      <div id="random-note" class="random-note" role="status"></div>
+    </div>
     <div id="battlefield-panel"></div>
     <div id="battlefield-3d" hidden></div>
     <div id="encounter-list" class="empty-state">No monsters yet. (Pane B under construction.)</div>
@@ -245,12 +258,13 @@
 
 <!-- ?v=N cache-busters: bump whenever the module changes (GitHub Pages CDN caches hard). -->
 <script src="bestiary-merge.js?v=2"></script>
-<script src="crucible-parser.js?v=4"></script>
+<script src="crucible-parser.js?v=5"></script>
 <script src="pc-features.js?v=1"></script>
 <script src="crucible-spatial.js?v=4"></script>
-<script src="crucible-engine.js?v=5"></script>
+<script src="crucible-engine.js?v=6"></script>
+<script src="crucible-random.js?v=1"></script>
 <script src="crucible-viewer3d.js?v=1"></script>
-<script src="crucible-viewer.js?v=4"></script>
+<script src="crucible-viewer.js?v=5"></script>
 <script>
 // ─────────── DM auth gate ───────────
 Auth.requireRole('dm', { redirect: 'home.html?notice=dm-only' });
@@ -547,6 +561,14 @@ function renderActionEditor(pm, act) {
         oninput="updateActionDamage('${pm.id}','${act.id}','type', this.value)" class="pc-input"></label>
       <label><input type="checkbox" ${s.halfOnSave?'checked':''}
         onchange="updateActionSave('${pm.id}','${act.id}','halfOnSave', this.checked)"> half on save</label>
+      <label>On a failure
+        <select onchange="updateActionSave('${pm.id}','${act.id}','condition', this.value || null)">
+          ${SAVE_CONDITIONS.map(cn => `<option value="${cn}" ${(s.condition||'')===cn?'selected':''}>${cn || '(no condition)'}</option>`).join('')}
+        </select></label>
+      <label>Condition lasts
+        <select onchange="updateActionSave('${pm.id}','${act.id}','lasts', this.value)">
+          ${COND_LASTS.map(([v, l]) => `<option value="${v}" ${(s.lasts||'save')===v?'selected':''}>${l}</option>`).join('')}
+        </select></label>
       <label>AoE targets <input type="number" value="${act.aoeTargets||0}" min="0" max="20"
         oninput="updateAction('${pm.id}','${act.id}','aoeTargets', parseInt(this.value)||0)" class="pc-input"></label>
       <label>Shape
@@ -1004,6 +1026,10 @@ function updateActionDamage(pmId, aId, field, value) {
   act.damage[field] = value; saveParty();
   refreshActionSummary(pmId, aId); refreshGate();
 }
+const SAVE_CONDITIONS = ['', 'blinded', 'charmed', 'deafened', 'frightened', 'grappled', 'incapacitated', 'paralyzed',
+                         'petrified', 'poisoned', 'prone', 'restrained', 'stunned', 'unconscious'];
+const COND_LASTS = [['save', 'until it saves (each turn)'], ['targetEnd', 'until the end of its next turn'],
+                    ['sourceStart', 'until your next turn'], ['fight', 'the whole fight']];
 function updateActionSave(pmId, aId, field, value) {
   const pm = party.find(p => p.id === pmId); if (!pm) return;
   const act = pm.actions.find(a => a.id === aId); if (!act) return;
@@ -1164,6 +1190,7 @@ const ACTION_TEMPLATES = {
   daggerOffhand:  { label:'Dagger offhand (bonus)', make:() => ({ name:'Dagger (offhand)', source:'weapon', type:'attack', atkAbility:'dex', atkBonusOverride:null, actionRange:'melee', cost:'bonus', damage:{ dice:'1d4', mod:'0', type:'piercing', riderDice:null, riderType:null }, save:null, heal:null, aoeTargets:0, push:0, usesPerDay:null, recharge:null, attacksPerAction:1 }) },
   fireBolt:       { label:'Fire Bolt (cantrip, ranged)', make:() => ({ name:'Fire Bolt', source:'spell', type:'attack', atkAbility:'int', atkBonusOverride:null, actionRange:'ranged', range:24, cost:'action', damage:{ dice:'1d10', mod:'0', type:'fire', riderDice:null, riderType:null }, save:null, heal:null, aoeTargets:0, push:0, usesPerDay:null, recharge:null, attacksPerAction:1 }) },
   fireball:       { label:'Fireball (sphere save)', make:() => ({ name:'Fireball', source:'spell', type:'save', atkAbility:'dex', actionRange:'ranged', range:30, cost:'action', save:{ ability:'dex', dcOverride:null, halfOnSave:true, effectOnFail:'damage', condition:null }, damage:{ dice:'8d6', mod:0, type:'fire', riderDice:null, riderType:null }, heal:null, aoeTargets:3, shape:'sphere', size:4, push:0, usesPerDay:1, recharge:null, attacksPerAction:1 }) },
+  holdPerson:     { label:'Hold Person (save, paralyzes)', make:() => ({ name:'Hold Person', source:'spell', type:'save', atkAbility:'wis', actionRange:'ranged', range:12, cost:'action', save:{ ability:'wis', dcOverride:null, halfOnSave:false, effectOnFail:'condition', condition:'paralyzed', lasts:'save' }, damage:null, heal:null, aoeTargets:1, shape:null, size:0, push:0, usesPerDay:2, recharge:null, attacksPerAction:1 }) },
   cureWounds:     { label:'Cure Wounds (heal)', make:() => ({ name:'Cure Wounds', source:'spell', type:'heal', atkAbility:'wis', actionRange:'melee', cost:'action', heal:{ dice:'1d8', mod:'+atkAbility', flat:0, target:'ally', aoeTargets:0, reviveDowned:false }, damage:null, save:null, aoeTargets:0, push:0, usesPerDay:null, recharge:null, attacksPerAction:1 }) },
   patientDefense: { label:'Patient Defense (buff, bonus)', make:() => ({ name:'Patient Defense', source:'feature', type:'buff', grants:'dodging', buffTarget:'self', cost:'bonus', damage:null, save:null, heal:null, aoeTargets:0, push:0, usesPerDay:null, recharge:null, attacksPerAction:1 }) },
   shove:          { label:'Shove (push attack)', make:() => ({ name:'Shove', source:'weapon', type:'attack', atkAbility:'str', atkBonusOverride:null, actionRange:'melee', cost:'action', damage:{ dice:'1d4', mod:'+atkAbility', type:'bludgeoning', riderDice:null, riderType:null }, push:2, save:null, heal:null, aoeTargets:0, usesPerDay:null, recharge:null, attacksPerAction:1 }) },
@@ -2793,6 +2820,14 @@ function renderOverrideFields(pa, pickId, idx) {
         oninput="overrideField('${pickId}', ${idx}, 'range', Math.round((Number(this.value)||0)/5) || undefined)"></label>
       <label><input type="checkbox" ${pa.halfOnSave ? 'checked' : ''}
         onchange="overrideField('${pickId}', ${idx}, 'halfOnSave', this.checked)"> half on save</label>
+      <label>On a failure
+        <select onchange="overrideField('${pickId}', ${idx}, 'condition', this.value || null)">
+          ${SAVE_CONDITIONS.map(cn => `<option value="${cn}" ${(pa.condition||'')===cn?'selected':''}>${cn || '(no condition)'}</option>`).join('')}
+        </select></label>
+      <label>Condition lasts
+        <select onchange="overrideField('${pickId}', ${idx}, 'lasts', { ends: this.value, rounds: 10 })">
+          ${COND_LASTS.concat([['rounds', '1 minute']]).map(([v, l]) => `<option value="${v}" ${((pa.lasts && pa.lasts.ends)||'targetEnd')===v?'selected':''}>${l.replace('your', 'the monster’s')}</option>`).join('')}
+        </select></label>
       <label>Damage on fail (dice±mod type per line)
         <textarea rows="2" class="pc-input"
           oninput="overrideDamageOnFailList('${pickId}', ${idx}, this.value)">${(pa.damageOnFail||[]).map(d =>
@@ -3174,6 +3209,90 @@ function renderFmBudget() {
     <span style="color:var(--c-ink-faint); font-size:0.85em">
     · L${b.level} × ${b.size} · total CR ${b.totalCr} · cap ${b.capCr}</span>`;
 }
+
+// ═══════════════════════════════════════════════════════════════════════
+//  Random fight
+// ═══════════════════════════════════════════════════════════════════════
+document.getElementById('random-theme').insertAdjacentHTML('beforeend',
+  CrucibleRandom.THEMES.map(t => `<option value="${t.id}">${escapeHtml(t.label.toLowerCase())}</option>`).join(''));
+
+let beforeRandom = null;      // { picks, battlefield } to go back to
+// Has something the simulator can actually do with its turn.
+function canFight(m) {
+  const copy = JSON.parse(JSON.stringify(m));
+  try { CrucibleParser.parseAllMonsterActions(copy); } catch (e) { return false; }
+  return (copy.parsedActions || []).some(a => a.cost !== 'reaction' && ((a.kind === 'attack' && (a.damage || []).length)
+    || (a.kind === 'save' && ((a.damageOnFail || []).length || a.menu))));
+}
+
+async function randomFight() {
+  const btn = document.getElementById('btn-random-fight');
+  if (!party.length) { UI.toast('Add your party first, so the fight can be sized to it.', 'info'); return; }
+  btn.disabled = true;
+  try {
+    const bestiary = await loadBestiary();
+    if (!bestiary.length) { UI.toast('No monsters loaded. Import a bestiary in the Menagerie first.', 'error'); return; }
+    const one = list => list[Math.floor(Math.random() * list.length)];
+    const level = Math.max(1, Math.min(20, Math.round(party.reduce((n, p) => n + p.identity.level, 0) / party.length)));
+    const row = FM_CR_BUDGET[level];
+    const chosenTheme = document.getElementById('random-theme').value;
+    const chosenBand = document.getElementById('random-difficulty').value;
+    let made = null, theme, band;
+    for (let i = 0; i < 12 && !made; i++) {
+      theme = chosenTheme || one(CrucibleRandom.THEMES).id;
+      band = chosenBand || one(['easy', 'standard', 'hard']);
+      made = CrucibleRandom.encounter({
+        bestiary, theme, rng: Math.random, capCr: row.cap, minionsPerStd, usable: canFight,
+        target: { easy: row.e, standard: row.s, hard: row.h }[band] * party.length,
+        tolerance: 0.1, maxCount: Math.max(6, party.length * 3),
+      });
+    }
+    if (!made) { UI.toast('Nothing in the bestiary fits that. Try another terrain or difficulty.', 'info'); return; }
+
+    beforeRandom = { picks, battlefield };
+    picks = [];
+    for (const p of made.picks) {
+      const m = JSON.parse(JSON.stringify(p.monster));
+      CrucibleParser.parseAllMonsterActions(m);
+      picks.push({ pickId: uidPick(), monster: m, count: p.count });
+    }
+    battlefield = { ...CrucibleRandom.battlefield(theme, Math.random), placements: {} };
+    placementSelected = null;
+    scenarioChoice = one(['straight-on', 'straight-on', 'ambush', 'flanked', 'surrounded', 'scattered']);
+    renderEncounter();
+    rollPlacements();
+    // Now and then the fliers are already up.
+    if (Math.random() < 0.4) {
+      const room = battlefield.ceiling ? 2 : 6;
+      for (const t of placementTokens()) {
+        const p = battlefield.placements[t.key];
+        if (p && t.fly && t.side === 'monster') p.z = 2 + Math.floor(Math.random() * room / 2) * 2;
+      }
+    }
+    saveBattlefield();
+    renderBattlefieldPanel();
+    if (!preview3d && CrucibleViewer3D.supported()) togglePreview3d();
+    else if (preview3d) preview3d.resetView();
+    const SETUP = { 'straight-on': 'straight-on assault', ambush: 'ambush', flanked: 'pincer', surrounded: 'party surrounded', scattered: 'scattered melee' };
+    const b = computeFmBudget();
+    document.getElementById('random-note').innerHTML =
+      `<b>${escapeHtml(CrucibleRandom.THEMES.find(t => t.id === theme).label)}, ${SETUP[scenarioChoice]}:</b> `
+      + escapeHtml(made.picks.map(p => `${p.count} × ${p.monster.name}`).join(', '))
+      + (b ? ` <span style="color:var(--c-ink-faint)">· ${escapeHtml(b.band)} by the FM budget</span>` : '')
+      + ' <button type="button" class="btn btn--ghost btn--sm" onclick="undoRandomFight()">Undo</button>';
+  } finally { btn.disabled = false; }
+}
+function undoRandomFight() {
+  if (!beforeRandom) return;
+  ({ picks, battlefield } = beforeRandom);
+  beforeRandom = null;
+  placementSelected = null;
+  document.getElementById('random-note').innerHTML = '';
+  saveBattlefield();
+  renderEncounter();
+  renderBattlefieldPanel();
+}
+document.getElementById('btn-random-fight').onclick = randomFight;
 
 // Wire the Add button.
 document.getElementById('btn-add-monster').onclick = openPickerModal;

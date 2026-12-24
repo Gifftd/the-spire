@@ -112,7 +112,7 @@
         const c = state.combatants.find(cc => cc.name === ev.target);
         if (c) {
           c.hp = Math.min(c.maxHp || (c.hp + (ev.amount || 0)), c.hp + (ev.amount || 0));
-          if (ev.revived) c.downed = false;
+          if (ev.revived) { c.downed = false; if (c.conditions) c.conditions.add('prone'); }
         }
         break;
       }
@@ -144,6 +144,7 @@
       case 'condition-applied': {
         const t = state.combatants.find(cc => cc.id === ev.target);
         if (t && t.conditions && ev.condition) t.conditions.add(ev.condition);
+        if (t && ev.condition === 'unconscious') t.conditions.add('prone');
         break;
       }
       case 'condition-ended': {
@@ -435,11 +436,14 @@
       const here = logEl.querySelector('.log-active');
       if (here) logEl.scrollTop = here.offsetTop - logEl.offsetTop - logEl.clientHeight / 2;
     }
+    const LASTS = { save: 'save ends', targetEnd: 'until the end of its next turn', targetStart: 'until the start of its next turn',
+                    sourceStart: 'until the attacker’s next turn', sourceEnd: 'until the end of the attacker’s next turn' };
     const height = p => (p && p.z ? ' at ' + p.z * 5 + ' ft' : '');
     const gait = ev => {
       if (ev.reason === 'dash') return 'dashes';
       const c = state.combatants.find(x => x.id === ev.who);
       if (c && c.flySpeed > 0 && (ev.to.z || ev.from.z)) return 'flies';
+      if (ev.reason === 'legendary') return 'moves';
       return (ev.to.z || 0) >= (ev.from.z || 0) + 2 ? 'climbs' : 'walks';
     };
     function escapeText(s) { return String(s).replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c])); }
@@ -474,9 +478,15 @@
         case 'shove':      return 'R' + ev.round + ' · ' + ev.name + ' shoves ' + ev.targetName + ' → ' + (ev.outcome === 'too-big' ? 'too big to move' : ev.outcome);
         case 'stand-up':   return 'R' + ev.round + ' · ' + ev.name + ' stands up';
         case 'decision':   return 'R' + ev.round + ' · 🧠 ' + ev.name + ': ' + ev.choice + (ev.reason ? ' — ' + ev.reason : '');
-        case 'condition-ended': return 'R' + ev.round + ' · ' + ev.name + ' is no longer ' + ev.condition + (ev.reason ? ' (' + ev.reason + ')' : '');
+        case 'condition-ended': return 'R' + ev.round + ' · ' + ev.name + ' is no longer ' + ev.condition
+          + (ev.reason === 'saved' ? ' (saved: ' + ev.roll + ' vs DC ' + ev.dc + ')' : ev.reason && ev.reason !== 'over' ? ' (' + ev.reason + ')' : '');
+        case 'condition-immune': return 'R' + ev.round + ' · ' + ev.targetName + ' can’t be ' + ev.condition;
+        case 'cannot-act': return 'R' + ev.round + ' · ' + ev.name + ' loses the turn (' + ev.why + ')';
+        case 'legendary':  return 'R' + ev.round + ' · ★ ' + ev.name + ' uses a legendary action: ' + ev.action + ' (' + ev.left + ' left)';
+        case 'legendary-resistance': return 'R' + ev.round + ' · ★ ' + ev.name + ' uses Legendary Resistance and succeeds (' + ev.left + ' left)';
         case 'grapple-escape-failed': return 'R' + ev.round + ' · ' + ev.name + ' fails to escape the grapple';
-        case 'condition-applied': return 'R' + ev.round + ' · ' + ev.targetName + ' is ' + ev.condition + ' (DC ' + ev.dc + ', ' + ev.duration + ' rd)';
+        case 'condition-applied': return 'R' + ev.round + ' · ' + ev.targetName + ' is ' + ev.condition + ' (' + [ev.dc && 'DC ' + ev.dc, LASTS[ev.ends]
+          || (ev.duration < 99 && ev.duration + (ev.duration === 1 ? ' turn' : ' turns'))].filter(Boolean).join(', ') + ')';
         case 'push':      return 'R' + ev.round + ' · ' + ev.name + ' pushes ' + ev.targetName + ' ' + ev.cells + ' cell' + (ev.cells === 1 ? '' : 's');
         case 'buff':       return 'R' + ev.round + ' · ' + ev.name + ' grants ' + ev.grants + ' to ' + (ev.target === ev.who ? 'self' : ev.targetName);
         default:          return ev.type;
