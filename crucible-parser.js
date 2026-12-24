@@ -681,7 +681,11 @@
   // ─────────── parseRegeneration (trait body → block | null) ───────────
   const REGEN_NAME_RE   = /^regeneration\b/i;
   const REGEN_AMOUNT_RE = /regains\s+(\d+)\s+hit\s+points/i;
-  const REGEN_SUPPRESS_RE = /take(?:n)?\s+([\w,\s]+?)\s+damage\b/i;
+  // "hasn't taken acid or fire damage" / "if the troll takes Acid or Fire damage"
+  const REGEN_SUPPRESS_RE = /\btake[sn]?\s+([\w,\s]+?)\s+damage\b/i;
+  // "it regains only 5 hit points" / "they only regain 10 hit points": the
+  // damage weakens regeneration instead of stopping it.
+  const REGEN_REDUCED_RE = /\b(?:regains?\s+only|only\s+regains?)\s+(\d+)\s+hit\s+points/i;
   const KNOWN_DAMAGE_TYPES = ['acid','fire','cold','lightning','thunder','poison',
     'necrotic','radiant','psychic','force','bludgeoning','piercing','slashing'];
 
@@ -700,7 +704,14 @@
         if (KNOWN_DAMAGE_TYPES.includes(cleaned)) supp.push(cleaned);
       }
     }
-    return { amount: parseInt(am[1], 10), suppressedBy: supp, minHpToRegen: 1 };
+    const out = { amount: parseInt(am[1], 10), suppressedBy: supp, minHpToRegen: 1 };
+    const less = supp.length && (t.body || '').match(REGEN_REDUCED_RE);
+    if (less) {
+      out.reducedTo = parseInt(less[1], 10);
+      // "if it takes both cold and fire damage, this trait doesn't function"
+      if (/\btakes?\s+both\b/i.test(t.body)) out.stoppedByAll = true;
+    }
+    return out;
   }
 
   // Resolve a `_countRef` ("as many Bite attacks as it has heads") against the
@@ -820,7 +831,7 @@
   // monster.parsedActions[]. If an entry already exists for a given
   // sourceActionName (e.g. from a bestiary_custom override), keep it.
   // Also writes monster.regeneration if a Regeneration trait is present
-  // and not already set.
+  // and the DM has not set it by hand.
   function parseAllMonsterActions(monster) {
     if (!monster) return;
     monster.parsedActions = Array.isArray(monster.parsedActions) ? monster.parsedActions : [];
@@ -841,9 +852,13 @@
       }
     }
     resolveMultiattackPlans(monster);
-    if (!monster.regeneration) {
-      const r = parseRegeneration(monster.traits);
-      if (r) monster.regeneration = r;
+    // Saved Crucible edits carry a copy of whatever the parser read at the
+    // time. Refresh it unless the DM changed it (manual, or for older records
+    // a different amount or different damage types).
+    const had = monster.regeneration, r = parseRegeneration(monster.traits);
+    const list = x => (x.suppressedBy || []).map(s => String(s).toLowerCase()).sort().join();
+    if (r && (!had || (!had.manual && had.amount === r.amount && (!list(had) || list(had) === list(r))))) {
+      monster.regeneration = r;
     }
   }
 
