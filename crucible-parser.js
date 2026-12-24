@@ -344,24 +344,96 @@
   const SHAPE_RE  = /(\d+)-foot[- ](sphere|cube|cone|line|radius)/i;
   const CONDITIONS = ['prone','restrained','grappled','stunned','paralyzed',
                       'frightened','incapacitated','unconscious','blinded',
-                      'deafened','poisoned','charmed'];
+                      'deafened','poisoned','charmed','petrified'];
   const ABILITY_3 = { strength:'str', dexterity:'dex', constitution:'con',
                       intelligence:'int', wisdom:'wis', charisma:'cha' };
 
-  // ─────────── v3.6 — on-hit rider condition (attacks only) ───────────
-  // Detected inside tryAttack after damage extraction. Produces the v3.5
-  // `rider` field { condition, saveAbility, saveDc, duration } consumed by
-  // the engine's applyAttackRider on a hit. Checked in a fixed order; the
-  // first pattern that matches wins.
-  //   1. "the target is grappled (escape DC 14)"      → grappled, STR, DC 14
-  //   2. "must succeed on a DC 13 Strength saving      → save-or-be-<cond>
-  //       throw or be [knocked] <condition>"
-  //   3. "the target has the <condition> condition"    → 2024 phrasing;
-  //       DC (and save ability) pulled from a save clause elsewhere in the
-  //       body, else saveDc:null so the engine derives it.
-  const RIDER_GRAPPLE_RE = /\bgrappled\b[^.]*?\(\s*escape\s+DC\s+(\d+)\s*\)/i;
-  const RIDER_SAVE_OR_RE = /DC\s+(\d+)\s+(Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma)\s+saving\s+throw[^.]*?\bor\s+be\s+(?:knocked\s+)?(\w+)/i;
-  const RIDER_HAS_RE     = /has\s+the\s+(\w+)\s+condition\b/i;
+  // ─────────── Which conditions an effect imposes ───────────
+  // Stat blocks mention conditions for many reasons ("a creature that has the
+  // Prone condition", "while Frightened", "isn't Incapacitated"). Only the
+  // ones the effect puts on its target count.
+  const COND_WORD = '(?:' + CONDITIONS.join('|') + ')';
+  const HAS_COND_RE = new RegExp('\\b(?:has|have|gains?|suffers?)\\s+the\\s+(' + COND_WORD + '(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)(?:the\\s+)?' + COND_WORD + ')*)\\s+conditions?\\b', 'gi');
+  const IS_COND_RE  = new RegExp('\\b(?:is|are|be|becomes?|becoming|fall|falls|falling|lands|and|or|knocked)\\s+(?:also\\s+|then\\s+)?(?:knocked\\s+|magically\\s+|automatically\\s+)?(' + COND_WORD + ')\\b', 'gi');
+  // The words just before, in the same clause, that make it a description.
+  const NOT_IMPOSED_RE = /\b(?:that|who|which|whose|while|when|whenever|if|unless|until|already|any|cannot|can[’']?t|isn[’']t|aren[’']t|not|against|immune|immunity|avoid|avoids|neither)\b[^,.;:]*$/i;
+
+  // "If the target is frightened, it falls prone": only for some targets.
+  const IF_ALREADY_RE = new RegExp('^\\W*if\\s+the\\s+(?:' + COND_WORD + '\\s+(?:target|creature)|(?:target|creature)\\s+(?:is|has\\s+the)\\s+' + COND_WORD + ')\\b', 'i');
+
+  function imposedConditions(text) {
+    const out = [];
+    const add = names => { for (const n of names) if (!out.includes(n)) out.push(n); };
+    // "If the target is reduced to 0 hit points, … poisoned for 1 hour" is
+    // not something the hit itself does.
+    const live = String(text || '').split(/(?<=[.!?])\s+/)
+      .filter(x => !/\b(?:reduce[sd]?|drops?)\b[^.]{0,40}\bto\s+0\b/i.test(x) && !IF_ALREADY_RE.test(x));
+    for (const sentence of live) {
+      for (const re of [HAS_COND_RE, IS_COND_RE]) {
+        re.lastIndex = 0;
+        for (let m; (m = re.exec(sentence));) {
+          // "each enemy who can hear it must succeed on a … saving throw or be
+          // frightened": what comes before the save only says who is affected.
+          const clause = sentence.slice(0, m.index).split(/[,;:•]|\bsav(?:e|ing\s+throw)\b/i).pop()
+            .replace(/\b(?:that|who)\s+fails?\b/ig, '');
+          if (NOT_IMPOSED_RE.test(clause)) continue;
+          // "a blinded and deafened creature": an adjective, not an outcome.
+          if (re === IS_COND_RE && /^\s+(?:creature|target|humanoid|ally|enem)/i.test(sentence.slice(re.lastIndex))) continue;
+          add(m[1].toLowerCase().match(new RegExp(COND_WORD, 'g')) || []);
+        }
+      }
+    }
+    return out;
+  }
+
+  // The part of the text that describes a failed save.
+  function failureText(body) {
+    const m = String(body).match(/\bFailure\s*:\s*([\s\S]*?)(?=\b(?:Success|Failure or Success|Second Failure|Third Failure)\s*:|$)/i);
+    return m ? m[1] : String(body);
+  }
+
+  // How long it lasts. `ends`:
+  //   'save'        — repeats the save at the end of each of its turns
+  //   'targetEnd' / 'targetStart' — the end / start of the target's next turn
+  //   'sourceStart' / 'sourceEnd' — the start / end of the attacker's next turn
+  //   'rounds'      — for `rounds` of the target's turns
+  //   'fight'       — nothing in a fight ends it
+  // plus wakes: true when damage ends it.
+  function detectLasts(text) {
+    const t = String(text || '');
+    const out = {};
+    const next = t.match(/\buntil\s+the\s+(start|end)\s+of\s+(its|their|his|her|the\s+target[’']s|that\s+creature[’']s|the\s+creature[’']s|[\w’' ,-]{2,40}?[’']s?)\s+next\s+turn/i);
+    const span = t.match(/\bfor\s+(?:up\s+to\s+)?(\d+d\d+|\d+|one|an?)\s+(round|minute|hour|day)s?\b/i);
+    if (/\brepeats?\s+(?:the|this)\s+(?:save|saving\s+throw)|\bsave\s+ends\b|\buntil\s+(?:it|they)\s+succeeds?\b|\bsaving\s+throw\s+at\s+the\s+end\s+of\s+each\b/i.test(t)) out.ends = 'save';
+    else if (next) {
+      const own = /^(?:its|their|his|her|the\s+target|that\s+creature|the\s+creature)/i.test(next[2]);
+      out.ends = (own ? 'target' : 'source') + (/start/i.test(next[1]) ? 'Start' : 'End');
+    } else if (span) {
+      const n = /^\d+$/.test(span[1]) ? parseInt(span[1], 10) : /d/.test(span[1]) ? Math.ceil((+span[1].split('d')[0]) * (+span[1].split('d')[1] + 1) / 2) : 1;
+      if (/round/i.test(span[2])) { out.ends = 'rounds'; out.rounds = n; }
+      else if (/minute/i.test(span[2])) { out.ends = 'rounds'; out.rounds = 10 * n; }
+      else out.ends = 'fight';
+    } else if (/\bpermanent/i.test(t)) out.ends = 'fight';
+    // A web, net or similar: it can keep trying to get free.
+    else if (/\buntil\s+(?:the|this)\s+(?:web|net|vines?|chains?|effect|bonds?)\b|\bfree\s+(?:itself|themselves)\b|\bbreak\s+free\b/i.test(t)) out.ends = 'save';
+    if (/\b(?:takes?\s+(?:any\s+)?damage|someone\s+(?:else\s+)?(?:uses|takes)\s+an?\s+action|shaken?\s+awake|wakes?\s+it)\b/i.test(t) && /\bunconscious|asleep|sleep\b/i.test(t)) out.wakes = true;
+    return out;
+  }
+
+  const SIZE_RANK = { tiny: 0, small: 1, medium: 2, large: 3, huge: 4, gargantuan: 5 };
+  // "If the target is a Large or smaller creature" → 3.
+  function detectMaxSize(text) {
+    const m = String(text || '').match(/\b(Tiny|Small|Medium|Large|Huge)\s+or\s+smaller\b/i);
+    return m ? SIZE_RANK[m[1].toLowerCase()] : null;
+  }
+
+  // ─────────── On-hit rider condition (attacks only) ───────────
+  // { condition, saveAbility, saveDc, duration, auto?, also?, lasts?, maxSize?,
+  //   charge? }. auto: a hit is enough, no save (every "the target has the X
+  // condition" of the 2024 books; saveDc is then only a grapple's escape DC).
+  // also: further conditions that come with it. charge: it must have moved
+  // this many cells first.
+  const ESCAPE_RE = /\bescape\s+DC\s+(\d+)/i;
 
   // prone/grappled persist until actively cleared (stand-up / escape); other
   // rider conditions default to a single round.
@@ -370,39 +442,53 @@
   }
 
   function detectRider(body) {
-    // 1. Escape-DC grapple phrasing.
-    const g = body.match(RIDER_GRAPPLE_RE);
-    if (g) {
-      return { condition:'grappled', saveAbility:'str',
-               saveDc: parseInt(g[1], 10), duration: 99 };
+    const at = body.search(/\bHit\s*:/i);
+    const text = at >= 0 ? body.slice(at + 4) : body;
+    const names = imposedConditions(text);
+    if (!names.length) return null;
+    // A grapple leads: whatever else it does ends when the hold does.
+    const lead = names.includes('grappled') ? 'grappled' : names[0];
+    const esc = text.match(ESCAPE_RE);
+    const first = text.search(new RegExp('\\b' + lead + '\\b', 'i'));
+    const save = [text.match(SAVE_RE_A), text.match(SAVE_RE_B)].find(m => m && m.index < first);
+    const r = { condition: lead, saveAbility: null, saveDc: null, duration: riderDuration(lead) };
+    if (save) {
+      const dcFirst = /^\d+$/.test(save[1]);
+      r.saveDc = parseInt(dcFirst ? save[1] : save[2], 10);
+      r.saveAbility = ABILITY_3[(dcFirst ? save[2] : save[1]).toLowerCase()];
+    } else {
+      r.auto = true;
+      r.saveAbility = lead === 'grappled' ? 'str' : 'con';
     }
-    // 2. "…saving throw or be [knocked] <condition>".
-    const s = body.match(RIDER_SAVE_OR_RE);
-    if (s) {
-      const cond = s[3].toLowerCase();
-      if (CONDITIONS.includes(cond)) {
-        return { condition: cond, saveAbility: ABILITY_3[s[2].toLowerCase()],
-                 saveDc: parseInt(s[1], 10), duration: riderDuration(cond) };
+    if (lead === 'grappled' && esc) r.escapeDc = parseInt(esc[1], 10);
+    if (lead === 'grappled' && r.auto && esc) r.saveDc = r.escapeDc;
+    const also = names.filter(n => n !== lead);
+    if (also.length) {
+      r.also = also;
+      // "… is grappled. The target must also save or be paralyzed."
+      const second = [text.match(SAVE_RE_A), text.match(SAVE_RE_B)].find(m => m && m.index > first
+        && m.index < text.search(new RegExp('\\b' + also[also.length - 1] + '\\b', 'i')));
+      if (second) {
+        const dcFirst = /^\d+$/.test(second[1]);
+        r.alsoSave = { saveAbility: ABILITY_3[(dcFirst ? second[2] : second[1]).toLowerCase()],
+                       saveDc: parseInt(dcFirst ? second[1] : second[2], 10) };
       }
     }
-    // 3. 2024 "the target has the <condition> condition".
-    const h = body.match(RIDER_HAS_RE);
-    if (h) {
-      const cond = h[1].toLowerCase();
-      if (CONDITIONS.includes(cond)) {
-        // Pull DC + save ability from a save clause anywhere in the body.
-        let dc = null, ability = 'con';
-        const a = body.match(SAVE_RE_A);
-        if (a) { dc = parseInt(a[1], 10); ability = ABILITY_3[a[2].toLowerCase()]; }
-        else {
-          const b = body.match(SAVE_RE_B);
-          if (b) { ability = ABILITY_3[b[1].toLowerCase()]; dc = parseInt(b[2], 10); }
-        }
-        return { condition: cond, saveAbility: ability,
-                 saveDc: dc, duration: riderDuration(cond) };
+    const lasts = detectLasts(text);
+    if (lasts.ends === 'save' && !save && !r.alsoSave) {
+      const later = text.match(SAVE_RE_A) || text.match(SAVE_RE_B);
+      if (later) {
+        const dcFirst = /^\d+$/.test(later[1]);
+        lasts.saveAbility = ABILITY_3[(dcFirst ? later[2] : later[1]).toLowerCase()];
+        lasts.saveDc = parseInt(dcFirst ? later[1] : later[2], 10);
       }
     }
-    return null;
+    if (lasts.ends) { r.lasts = lasts; if (lasts.rounds && riderDuration(lead) !== 99) r.duration = lasts.rounds; }
+    const size = detectMaxSize(text);
+    if (size != null) r.maxSize = size;
+    const run = text.match(/\bmoved\s+(?:at\s+least\s+)?(\d+)\+?\s*(?:feet|ft)/i);
+    if (run) r.charge = Math.floor(parseInt(run[1], 10) / 5);
+    return r;
   }
 
   // Shape nouns win over a bare "radius": 2024 phrasing is
@@ -478,14 +564,18 @@
     return out;
   }
 
-  function detectCondition(body) {
-    const low = body.toLowerCase();
-    for (const c of CONDITIONS) {
-      // word boundary to avoid matching "stunning" etc.
-      const re = new RegExp('\\b' + c + '\\b', 'i');
-      if (re.test(low)) return c;
-    }
-    return null;
+  // What a failed save does to the target: { condition, also?, lasts?,
+  // maxSize? }, or just { condition: null }.
+  function saveConditions(body) {
+    const text = failureText(body), names = imposedConditions(text);
+    if (!names.length) return { condition: null };
+    const out = { condition: names[0] };
+    if (names.length > 1) out.also = names.slice(1);
+    const lasts = detectLasts(text);
+    if (lasts.ends) out.lasts = lasts;
+    const size = detectMaxSize(body);
+    if (size != null) out.maxSize = size;
+    return out;
   }
 
   // "Shoots one of the following rays (roll 1d10): • Charm Ray. Wisdom Saving
@@ -528,7 +618,7 @@
 
     const dmgFail = extractDamage(body);
     const halfOnSave = HALF_RE.test(body) || HALF_RE_2024.test(body);
-    const cond = detectCondition(body);
+    const cond = saveConditions(body);
     const hasDamage = dmgFail.length > 0;
 
     return {
@@ -538,11 +628,11 @@
       saveDc: dc,
       aoeTargets: aoeTargetsFromShape(body),
       ...detectArea(body),
-      effectOnFail: hasDamage ? 'damage' : (cond ? 'condition' : 'damage'),
+      effectOnFail: hasDamage ? 'damage' : (cond.condition ? 'condition' : 'damage'),
       damageOnFail: dmgFail,
       damageOnSave: halfOnSave ? dmgFail.map(d => ({ ...d, half:true })) : [],
       halfOnSave,
-      condition: cond,
+      ...cond,
       parsedBy: 'auto',
       parsedAt: today(),
     };
@@ -912,6 +1002,58 @@
     }
   }
 
+  // ─────────── Legendary actions ───────────
+  // { uses, options: [{ name, cost, once?, move?, safeMove?, attack?, count?,
+  //   action? }] } or null. `attack` names one of its normal attacks; `action`
+  // is an effect of its own (a save or an attack). move: fraction of its speed
+  // it may move first. Options the simulator can't act out (spells, Detect,
+  // teleports) are listed with unsimulated: true.
+  function parseLegendary(monster) {
+    const list = (monster && Array.isArray(monster.legendaryActions)) ? monster.legendaryActions.filter(a => a && a.name) : [];
+    if (!list.length) return null;
+    let uses = 3;
+    const attacks = (monster.parsedActions || []).filter(p => p.kind === 'attack' || p.kind === 'save');
+    const bare = n => String(n).replace(/\s*\([^)]*\)/g, '').trim().toLowerCase();
+    const options = [];
+    for (const a of list) {
+      const head = a.name.match(/^legendary\s+actions?\b(?:\s+uses)?\s*:?\s*(\d+)?/i);
+      if (head) { uses = +head[1] || uses; continue; }
+      const body = String(a.body || ''), low = body.toLowerCase();
+      const cost = (a.name.match(/costs?\s+(\d)/i) || body.match(/costs?\s+(\d)\s+actions?/i) || [])[1];
+      const o = { name: a.name.replace(/\s*\(costs?[^)]*\)/i, '').trim(), cost: cost ? +cost : 1 };
+      if (/can[’']t\s+(?:take|use)\s+this\s+action\s+again\s+until/i.test(body)) o.once = true;
+      const go = low.match(/\b(?:moves?|fl(?:y|ies)|swims?|burrows?)\s+(?:up\s+to\s+)?(half\s+)?(?:its|their|his|her)\s+(?:\w+\s+)?speed/);
+      if (go) o.move = go[1] ? 0.5 : 1;
+      if (go && /without\s+provoking/.test(low)) o.safeMove = true;
+      const own = parseAction(a.name, body, monster.abilities, monster.pb);
+      if ((own.kind === 'attack' || own.kind === 'save') && !own.menu) o.action = own;
+      else if (!/spellcasting|\bcasts?\b/i.test(body)) {
+        // "The dragon makes one Rend attack." / "uses Tail": one of its own.
+        // Longest name first, so "Tail Swipe" is not taken for "Tail".
+        const hit = attacks.slice().sort((x, y) => y.sourceActionName.length - x.sourceActionName.length).find(p => {
+          const n = bare(p.sourceActionName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          return n && (new RegExp('\\b' + n + '\\b[^.]*\\battacks?\\b').test(low) || new RegExp('\\buses?\\s+(?:its\\s+)?' + n + '\\b').test(low));
+        }) || (/\bmakes?\s+(?:a|one|two|three)\s+(?:\w+\s+)?attacks?\b/.test(low) && attacks.find(p => p.kind === 'attack'));
+        if (hit) {
+          o.attack = hit.sourceActionName;
+          o.count = /\bthree\b/.test(low) ? 3 : /\btwo\b/.test(low) ? 2 : 1;
+        }
+      }
+      if (!o.action && !o.attack && !o.move) o.unsimulated = true;
+      options.push(o);
+    }
+    return options.length ? { uses, options } : null;
+  }
+
+  // "Legendary Resistance (3/Day, or 4/Day in Lair)" → 3.
+  function legendaryResistance(monster) {
+    for (const t of (monster && monster.traits) || []) {
+      const m = String((t && t.name) || '').match(/^legendary\s+resistance\s*\(\s*(\d+)/i);
+      if (m) return +m[1];
+    }
+    return 0;
+  }
+
   // ─────────── parseAllMonsterActions (memoized) ───────────
   // Walks actions[] / bonusActions[] / reactions[], parses each, populates
   // monster.parsedActions[]. If an entry already exists for a given
@@ -938,6 +1080,23 @@
       }
     }
     resolveMultiattackPlans(monster);
+    // Copies saved before conditions were read this way: refresh what the DM
+    // cannot have edited there (no editor shows these fields).
+    for (const pa of monster.parsedActions) {
+      if (pa.parsedBy === 'manual' || pa._cond || !['save', 'attack'].includes(pa.kind)) continue;
+      const src = buckets.map(([, arr]) => Array.isArray(arr) && arr.find(a => a && a.name === pa.sourceActionName)).find(Boolean);
+      if (!src || !src.body || pa.menu) continue;
+      if (pa.kind === 'save') {
+        delete pa.also; delete pa.lasts; delete pa.maxSize;
+        Object.assign(pa, saveConditions(String(src.body)));
+      } else {
+        const r = detectRider(String(src.body));
+        if (r) pa.rider = r; else delete pa.rider;
+      }
+      pa._cond = 1;
+    }
+    monster.parsedLegendary = parseLegendary(monster);
+    monster.legendaryResist = legendaryResistance(monster);
     // Actions saved before areas had a shape: add it from the text. A DM who
     // picks "single target" stores shape:null, which is left alone.
     for (const pa of monster.parsedActions) {
@@ -967,6 +1126,8 @@
     parseAction,
     parseRegeneration,
     detectArea,
+    imposedConditions, detectLasts, saveConditions, detectRider,
+    parseLegendary, legendaryResistance,
     parseAllMonsterActions,
     _today: today,
   };

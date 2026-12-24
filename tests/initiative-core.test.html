@@ -122,6 +122,28 @@ s = st([mk(1, { hp: 1, maxHp: 300 })]);
 v = C.playerView(s, 'combat').combatants[0];
 eq([v.hpPct, v.hp, v.ac], [1, null, null], 'a sliver of HP is not 0%, and enemy HP/AC are withheld');
 
+// ── how conditions end ──
+s = st([mk(1), mk(2)], 0);
+eq(C.addConditions(s.combatants[1], ['Frightened', 'Prone'], { lasts: { ends: 'sourceStart' }, src: s.combatants[0], srcOnTurn: true }), ['Frightened', 'Prone'], 'conditions added');
+eq(C.addConditions(s.combatants[1], ['Frightened'], {}), [], 'not twice');
+C.step(s, 1);
+eq(s.combatants[1].conditions, ['Frightened', 'Prone'], 'still on during its own turn');
+eq(C.step(s, 1).expired, [{ name: 'C2', cond: 'Frightened' }], "over when the attacker's next turn starts");
+eq(s.combatants[1].conditions, ['Prone'], 'prone stays until they stand');
+s = st([mk(1), mk(2)], 0);
+C.addConditions(s.combatants[1], ['Poisoned'], { lasts: { ends: 'sourceEnd' }, src: s.combatants[0], srcOnTurn: true });
+C.step(s, 1); C.step(s, 1);
+eq(s.combatants[1].conditions, ['Poisoned'], "end of the attacker's NEXT turn, not this one");
+C.step(s, 1);
+eq(s.combatants[1].conditions, [], 'then over');
+s = st([mk(1), mk(2)], 1);
+C.addConditions(s.combatants[1], ['Stunned'], { lasts: { ends: 'targetEnd' }, onTurn: true });
+eq([s.combatants[1].condTimers.Stunned, C.cannotAct(s.combatants[1])], [2, 'Stunned'], 'landing on its own turn does not count that turn');
+C.addConditions(s.combatants[0], ['Unconscious'], { lasts: { ends: 'save' }, dc: 14, ability: 'wis' });
+eq([s.combatants[0].conditions, s.combatants[0].condSaves.Unconscious], [['Unconscious', 'Prone'], { ability: 'wis', dc: 14 }], 'unconscious also falls; the save is remembered');
+C.removeCondition(s.combatants[0], 'Unconscious');
+eq(s.combatants[0].condSaves, {}, 'and forgotten with the condition');
+
 log(failed ? `\n${failed} FAILED, ${passed} passed` : `\nALL PASS (${passed})`);
 </script>
 </body></html>

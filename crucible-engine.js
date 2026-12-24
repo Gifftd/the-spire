@@ -177,6 +177,8 @@
     let ammo;
     if (typeof action.ammo === 'number') ammo = action.ammo;   // DM/sheet override
     else if (action.ammo === null)       ammo = null;          // explicit unlimited
+    // "range 120 ft." with no long range is magic, not something thrown.
+    else if (Array.isArray(action.range) && action.range[1] == null) ammo = null;
     else if (actionIsThrown(action))     ammo = 2;             // thrown default
     else                                 ammo = null;          // untracked
     if (ammo != null) c.ammoLeft[name] = ammo;
@@ -857,6 +859,9 @@
           sizeCells: monsterSizeCells(m),
           sizeRank: sizeRank(m.size || (Array.isArray(m.sizes) && m.sizes[0]), monsterSizeCells(m)),
           ...monsterMovement(m),
+          legendary: m.parsedLegendary ? { max: m.parsedLegendary.uses, left: m.parsedLegendary.uses,
+                                           options: m.parsedLegendary.options, used: new Set() } : null,
+          legendaryResist: m.legendaryResist || 0,
           x: 0, y: 0, z: 0,
           reactionAvailableThisRound: true,
           // v3 turn-scoped flags (NOT in the conditions duration Map).
@@ -879,34 +884,154 @@
     const slots = [];
     for (const c of combatants) {
       slots.push({ c, init: c.init, name: c.name });
-      if (c.isSolo) slots.push({ c, init: c.init - 10, name: c.name });
+      if (c.isSolo) slots.push({ c, init: c.init - 10, name: c.name, extra: true });
     }
     slots.sort((a, b) => b.init - a.init);
     return slots;
   }
 
-  // ─────────── Turn start (round-loop steps 1-4) ───────────
-  function tickConditions(c) {
-    // Decrement every condition's remaining rounds; lift those at 0.
-    for (const [name, rem] of Array.from(c.conditions.entries())) {
-      const next = rem - 1;
-      if (next <= 0) c.conditions.delete(name);
-      else c.conditions.set(name, next);
+  // ─────────── Conditions ───────────
+  // c.conditions: name → turns left (99 = until something ends it).
+  // c.condInfo:   name → { ends, source, dc, ability, tied, reach, fresh }.
+  //   ends: 'save' | 'rounds' | 'targetEnd' | 'targetStart' | 'sourceStart' |
+  //         'sourceEnd' | 'fight' — see CrucibleParser.detectLasts.
+  //   tied: ends together with the grapple it came with.
+  //   fresh: landed during the turn that would otherwise count it down.
+  // An effect lasts through the END of its last turn, so a stun really costs
+  // the victim a turn.
+  const HELPLESS = ['incapacitated', 'paralyzed', 'petrified', 'stunned', 'unconscious'];
+  const NO_SPEED = ['grappled', 'restrained', 'paralyzed', 'petrified', 'unconscious'];
+  const has = (c, list) => !!c.conditions && list.some(n => c.conditions.has(n));
+  const isHelpless = c => has(c, HELPLESS);
+  const infoOf = (c, name) => (c.condInfo && c.condInfo.get(name)) || {};
+
+  // Bestiary immunity lists: "Exhaustion" / "exhausted", "Poisoned", ….
+  function immuneToCondition(t, name) {
+    const list = (t.monster && Array.isArray(t.monster.conditionImmunities)) ? t.monster.conditionImmunities : [];
+    const stem = String(name).toLowerCase().slice(0, 6);
+    return list.some(x => String(x).trim().toLowerCase().startsWith(stem));
+  }
+
+  // spec: { duration, lasts, dc, ability, maxSize, tied, reach }. Returns
+  // true if the condition is on the target afterwards because of this.
+  function applyCondition(t, name, spec, source, events, round) {
+    if (!name || t.dead || t.downed) return false;
+    spec = spec || {};
+    if (spec.maxSize != null && rankOf(t) > spec.maxSize) return false;
+    if (immuneToCondition(t, name)) {
+      events.push({ type: 'condition-immune', round, target: t.id, targetName: t.name, condition: name });
+      return false;
     }
+    const lasts = spec.lasts || {};
+    let ends = lasts.ends || (spec.duration ? 'rounds' : 'targetEnd');
+    const turns = name === 'prone' || name === 'grappled' || spec.tied || ends === 'fight' ? 99
+      : ends === 'save' ? 10
+      : ends === 'rounds' ? Math.max(1, lasts.rounds || spec.duration || 1) : 1;
+    if (!(t.condInfo instanceof Map)) t.condInfo = new Map();
+    const now = t.conditions.get(name) || 0;
+    if (now > turns) return true;                        // already on it for longer
+    t.conditions.set(name, turns);
+    t.condInfo.set(name, {
+      ends, source: source ? source.id : null, tied: !!spec.tied, reach: spec.reach || 1, wakes: !!lasts.wakes,
+      dc: lasts.saveDc || spec.dc || null, ability: lasts.saveAbility || spec.ability || 'con',
+      fresh: ends === 'sourceEnd' ? !!(source && source._acting) : !!t._acting,
+    });
+    if (name === 'grappled') t._grappledBy = source ? source.id : null;
+    events.push({ type: 'condition-applied', round,
+                  who: source ? source.id : null, name: source ? source.name : '',
+                  target: t.id, targetName: t.name,
+                  condition: name, duration: turns, dc: spec.dc || null, ends });
+    if (name === 'unconscious' && !t.conditions.has('prone')) applyCondition(t, 'prone', {}, source, events, round);
+    return true;
+  }
+
+  function endCondition(c, name, events, round, reason, extra) {
+    if (!c.conditions.has(name)) return;
+    c.conditions.delete(name);
+    if (c.condInfo) c.condInfo.delete(name);
+    if (events) events.push({ type: 'condition-ended', round, who: c.id, name: c.name, condition: name, reason, ...(extra || {}) });
+    if (name === 'grappled') {
+      c._grappledBy = null;
+      for (const n of Array.from(c.conditions.keys())) if (infoOf(c, n).tied) endCondition(c, n, events, round, 'released');
+    }
+  }
+
+  // Effects that end as c's turn begins: its own, and those it put on others.
+  function startTurnConditions(c, combatants, events, round) {
+    for (const t of combatants) {
+      for (const name of Array.from(t.conditions.keys())) {
+        const i = infoOf(t, name);
+        if ((i.ends === 'sourceStart' && i.source === c.id) || (i.ends === 'targetStart' && t === c)) {
+          endCondition(t, name, events, round, 'over');
+        }
+      }
+    }
+  }
+
+  // End of c's turn: count down, and repeat saves.
+  function tickConditions(c, combatants, rng, events, round) {
+    for (const [name, left] of Array.from(c.conditions.entries())) {
+      const i = c.condInfo && c.condInfo.get(name);
+      if (i && i.fresh && i.ends !== 'sourceEnd') { i.fresh = false; continue; }
+      if (left >= 99 || (i && !['save', 'rounds', 'targetEnd'].includes(i.ends))) continue;
+      if (i && i.ends === 'save' && i.dc && rng) {
+        const save = { saveAbility: i.ability, saveDc: i.dc };
+        const roll = autoFailsSave(c, save) ? 0 : rollD20(rng, saveAdvantageState(c, save)) + targetSaveBonus(c, i.ability);
+        if (roll >= i.dc) { endCondition(c, name, events, round, 'saved', { roll, dc: i.dc }); continue; }
+      }
+      if (left - 1 <= 0) endCondition(c, name, events, round, 'over');
+      else c.conditions.set(name, left - 1);
+    }
+    for (const t of (combatants || [])) {
+      for (const name of Array.from(t.conditions.keys())) {
+        const i = infoOf(t, name);
+        if (i.ends !== 'sourceEnd' || i.source !== c.id) continue;
+        if (i.fresh) i.fresh = false; else endCondition(t, name, events, round, 'over');
+      }
+    }
+  }
+
+  // Damage ends a magical sleep.
+  function wake(t, events, round) {
+    for (const name of Array.from((t.condInfo || new Map()).keys())) {
+      if (infoOf(t, name).wakes) endCondition(t, name, events, round, 'woken');
+    }
+  }
+
+  // The living creature c is frightened of, if c can see it.
+  function fearSource(c, combatants) {
+    if (!c.conditions || !c.conditions.has('frightened')) return null;
+    const f = (combatants || []).find(d => d.id === infoOf(c, 'frightened').source);
+    if (!f || f.dead || f.downed || typeof f.x !== 'number') return null;
+    return typeof CrucibleSpatial === 'undefined' || !c._mapRef || CrucibleSpatial.hasLineOfSight(c._mapRef, c, f) ? f : null;
+  }
+  // The charmed can't attack their charmer.
+  function mayHarm(me, t) {
+    return !(me.conditions && me.conditions.has('charmed') && infoOf(me, 'charmed').source === t.id);
+  }
+
+  // Legendary Resistance: turn a failed save into a success when it matters —
+  // a condition worse than prone, or a fifth of its hit points.
+  function resistsLegendary(t, action, events, round) {
+    if (!(t.legendaryResist > 0)) return false;
+    const saved = sumDice(action.damageOnFail) * (action.halfOnSave ? 0.5 : 1);
+    const nasty = [action.condition, ...(action.also || [])].some(n => n && n !== 'prone' && n !== 'deafened' && !immuneToCondition(t, n));
+    if (!nasty && saved < t.maxHp * 0.2) return false;
+    t.legendaryResist -= 1;
+    events.push({ type: 'legendary-resistance', round, who: t.id, name: t.name, left: t.legendaryResist });
+    return true;
   }
 
   // Effective speed in cells after condition effects. Grappled/restrained → 0.
   function effectiveSpeed(c) {
     const base = c.speed || 0;
     const cc = c.conditions;
-    if (cc && (cc.has('grappled') || cc.has('restrained'))) return 0;
+    if (cc && has(c, NO_SPEED)) return 0;
     return canFlyNow(c) ? Math.max(base, c.flySpeed) : base;
   }
 
   // ─────────── Height: flying, holding on, falling ───────────
   // Without hover, a flier drops once it is prone, helpless or held (2024 PHB).
-  const HELPLESS = ['incapacitated', 'paralyzed', 'stunned', 'unconscious'];
-  const has = (c, list) => !!c.conditions && list.some(n => c.conditions.has(n));
   function canFlyNow(c) {
     return c.flySpeed > 0 && !c.dead && !c.downed
       && (!!c.hover || !has(c, ['prone', 'grappled', 'restrained', ...HELPLESS]));
@@ -936,7 +1061,7 @@
       const amount = dice && !out ? rollDice(dice + 'd6', rng) : 0;
       events.push({ type: 'fall', round, who: c.id, name: c.name, from, to: spot, cells, amount });
       if (amount > 0) {
-        c.conditions.set('prone', 99);           // cleared by stand-up
+        if (!immuneToCondition(c, 'prone')) c.conditions.set('prone', 99);   // cleared by stand-up
         applyDamage(c, amount, 'bludgeoning', null, events, round, 'Fall', 'falling');
       }
     }
@@ -1000,16 +1125,6 @@
   // its turn (downed / dead / incapacitated).
   function turnStart(c, currentRound, rng, events) {
     if (c.dead || c.downed) return true;
-    tickConditions(c);
-    if (c.conditions.has('incapacitated') ||
-        c.conditions.has('paralyzed')     ||
-        c.conditions.has('stunned')       ||
-        c.conditions.has('unconscious')) {
-      // Still rotate damage tracking so the suppression window stays sane.
-      c.damageTypesReceivedLastTurn = c.damageTypesReceivedThisTurn;
-      c.damageTypesReceivedThisTurn = new Set();
-      return true;
-    }
     // Recharge each action that has a recharge die. Caller passes the
     // action list separately via rollRecharge — we don't do it here so
     // turnStart stays usable for combatants without a known action list
@@ -1018,19 +1133,20 @@
     c.damageTypesReceivedLastTurn = c.damageTypesReceivedThisTurn;
     c.damageTypesReceivedThisTurn = new Set();
     applyRegen(c, currentRound, events);
-    return false;
+    // Regeneration works in its sleep; acting doesn't.
+    return isHelpless(c);
   }
 
   // ─────────── Target selection ───────────
   function aliveEnemies(me, all) {
-    return all.filter(c => c !== me && c.side !== me.side && !c.dead && !c.downed);
+    return all.filter(c => c !== me && c.side !== me.side && !c.dead && !c.downed && mayHarm(me, c));
   }
   function aliveAllies(me, all, includeSelf) {
     return all.filter(c => c.side === me.side && !c.dead && (includeSelf || c !== me));
   }
 
   function pickEnemyTarget(me, all, tactics, rng, action) {
-    const enemies = all.filter(t => t.side !== me.side && !t.dead && !t.downed);
+    const enemies = aliveEnemies(me, all);
     if (enemies.length === 0) return null;
     if (typeof CrucibleSpatial !== 'undefined' && action) {
       const map = me._mapRef || { width: 20, height: 20, blocked: null };
@@ -1113,14 +1229,18 @@
   // ─────────── Resistance / vulnerability ───────────
   function damageMultiplier(target, type) {
     const m = target.monster;
+    // Stone resists everything.
+    if (target.conditions && target.conditions.has('petrified')) return 0.5;
     if (!m || !type) return 1;
     if (Array.isArray(m.immunities)      && m.immunities.includes(type))      return 0;
     if (Array.isArray(m.resistances)     && m.resistances.includes(type))     return 0.5;
     if (Array.isArray(m.vulnerabilities) && m.vulnerabilities.includes(type)) return 2;
     // Statblock JSON also has `immunitiesText` etc. — fall back to substring.
-    if (m.immunitiesText && m.immunitiesText.toLowerCase().includes(type)) return 0;
-    if (m.resistancesText && m.resistancesText.toLowerCase().includes(type)) return 0.5;
-    if (m.vulnerabilitiesText && m.vulnerabilitiesText.toLowerCase().includes(type)) return 2;
+    // Whole words: "Poisoned" is a condition, not poison damage.
+    const word = new RegExp('\\b' + String(type).replace(/[^a-z]/gi, '') + '\\b', 'i');
+    if (m.immunitiesText && word.test(m.immunitiesText)) return 0;
+    if (m.resistancesText && word.test(m.resistancesText)) return 0.5;
+    if (m.vulnerabilitiesText && word.test(m.vulnerabilitiesText)) return 2;
     return 1;
   }
 
@@ -1137,13 +1257,15 @@
     // Target state.
     if (tc && tc.has('prone')) { if (isMelee) adv = true; else dis = true; }
     if (target.dodging) dis = true;
-    if (tc && (tc.has('restrained') || tc.has('blinded') || tc.has('stunned')
-               || tc.has('paralyzed') || tc.has('unconscious'))) adv = true;
-    if (target.hidden) dis = true;
+    if (has(target, ['restrained', 'blinded', 'stunned', 'paralyzed', 'petrified', 'unconscious'])) adv = true;
+    if (target.hidden || (tc && tc.has('invisible'))) dis = true;
     // Attacker state.
-    if (ac && (ac.has('prone') || ac.has('poisoned') || ac.has('frightened')
-               || ac.has('restrained') || ac.has('blinded'))) dis = true;
-    if (attacker.hidden) adv = true;
+    if (has(attacker, ['prone', 'poisoned', 'restrained', 'blinded'])) dis = true;
+    // Frightened only while the source is in sight (or unknown).
+    if (ac && ac.has('frightened') && (!infoOf(attacker, 'frightened').source || fearSource(attacker, combatants))) dis = true;
+    // Grappled: disadvantage against anyone but the grappler (2024).
+    if (ac && ac.has('grappled') && attacker._grappledBy && attacker._grappledBy !== target.id) dis = true;
+    if (attacker.hidden || (ac && ac.has('invisible'))) adv = true;
     if (attacker.helped) adv = true;
     // v3.8: ranged/thrown-at-range attack made while an enemy is adjacent to
     // the ATTACKER → disadvantage (5e RAW). A thrown weapon swung in melee
@@ -1157,6 +1279,12 @@
       if (pinned) dis = true;
     }
     return netAdvantage(adv, dis);
+  }
+
+  // A hit from within 5 ft on someone paralyzed or unconscious is a critical.
+  function helplessCrit(me, target) {
+    return has(target, ['paralyzed', 'unconscious']) && typeof me.x === 'number' && typeof target.x === 'number'
+      && typeof CrucibleSpatial !== 'undefined' && CrucibleSpatial.combatDistance(me, target) <= 1;
   }
 
   // ─────────── Resolve a monster-side attack action ───────────
@@ -1190,7 +1318,7 @@
     const coverAc = (cover && typeof CrucibleSpatial !== 'undefined')
       ? CrucibleSpatial.coverAcBonus(cover) : 0;
     const roll = rollD20(rng, advState);
-    const isCrit = roll === 20;
+    let isCrit = roll === 20;
     const isFumble = roll === 1;
     let hit = !isFumble && (isCrit || roll + (action.toHit || 0) >= (target.ac || 10) + coverAc);
 
@@ -1201,6 +1329,7 @@
       hit = rollCtx.hits;
     }
 
+    if (hit && helplessCrit(me, target)) isCrit = true;
     let damageDealt = 0;
     const damageByType = {};
     if (hit) {
@@ -1264,7 +1393,7 @@
     const coverAc = (cover && typeof CrucibleSpatial !== 'undefined')
       ? CrucibleSpatial.coverAcBonus(cover) : 0;
     const roll = rollD20(rng, advState);
-    const isCrit = roll === 20;
+    let isCrit = roll === 20;
     const isFumble = roll === 1;
     let hit = !isFumble && (isCrit || roll + th >= (target.ac || 10) + coverAc);
     // Broadcast onAttackAttempt: allow any PC's features (e.g., Bardic Inspiration
@@ -1354,9 +1483,13 @@
   // saveDc: null means derive (PC: 8 + atkAbility mod + PB; monster:
   // maneuverDc(attacker)). Called from inside resolveAttackPc/Monster
   // immediately after the attack event, guarded by `if (hit)`.
+  // Parsed riders may also carry (see CrucibleParser.detectRider): auto (the
+  // hit is enough), also / alsoSave, lasts, maxSize, charge.
   function applyAttackRider(attacker, target, action, rng, events, round) {
     const r = action.rider;
-    if (!r || !r.condition || target.dead) return;
+    if (!r || !r.condition || target.dead || target.downed) return;
+    if (r.maxSize != null && rankOf(target) > r.maxSize) return;
+    if (r.charge && (attacker._movedThisTurn || 0) < r.charge) return;
     let dc = r.saveDc;
     if (dc == null) {
       dc = attacker.side === 'pc'
@@ -1364,22 +1497,21 @@
             + pb((attacker.pm && attacker.pm.identity && attacker.pm.identity.level) || 1)
         : maneuverDc(attacker);
     }
-    const saveAction = { saveAbility: r.saveAbility || 'con', saveDc: dc };
-    let failed;
-    if (autoFailsSave(target, saveAction)) {
-      failed = true;
-    } else {
-      const roll = rollD20(rng, saveAdvantageState(target, saveAction))
-                 + targetSaveBonus(target, saveAction.saveAbility);
-      failed = roll < dc;
-    }
-    if (failed) {
-      target.conditions.set(r.condition, Math.max(1, r.duration || 1));
-      events.push({ type: 'condition-applied', round,
-                    who: attacker.id, name: attacker.name,
-                    target: target.id, targetName: target.name,
-                    condition: r.condition, duration: r.duration || 1, dc });
-    }
+    const fails = (ability, saveDc, conditions) => {
+      const save = { saveAbility: ability || 'con', saveDc, condition: conditions[0], also: conditions.slice(1) };
+      const failed = autoFailsSave(target, save)
+        || rollD20(rng, saveAdvantageState(target, save)) + targetSaveBonus(target, save.saveAbility) < saveDc;
+      return failed && !resistsLegendary(target, save, events, round);
+    };
+    const also = r.also || [];
+    if (!r.auto && !fails(r.saveAbility, dc, [r.condition, ...(r.alsoSave ? [] : also)])) return;
+    const reach = actionMeleeReach(attacker, action), grapple = r.condition === 'grappled';
+    const spec = { duration: r.duration, lasts: r.lasts, dc, ability: r.saveAbility || 'con', reach };
+    if (!applyCondition(target, r.condition, grapple ? { ...spec, dc: r.escapeDc || dc } : spec, attacker, events, round)) return;
+    if (!also.length || (r.alsoSave && !fails(r.alsoSave.saveAbility, r.alsoSave.saveDc, also))) return;
+    // What comes with a grapple ends with it, unless it has its own duration.
+    const extra = r.alsoSave ? { ...spec, dc: r.alsoSave.saveDc, ability: r.alsoSave.saveAbility } : spec;
+    for (const n of also) applyCondition(target, n, { ...extra, tied: grapple && !(r.lasts && r.lasts.ends) }, attacker, events, round);
   }
 
   // Forced movement on hit. Push target up to `cells` straight away from the
@@ -1536,6 +1668,7 @@
     if (success) {
       target.conditions.set('grappled', 99);   // duration managed by escape/release, not ticking
       target._grappledBy = attacker.id;
+      (target.condInfo = target.condInfo || new Map()).set('grappled', { ends: 'escape', source: attacker.id, dc, reach: 1 });
     }
     events.push({ type: 'grapple', round, who: attacker.id, name: attacker.name,
                   target: target.id, targetName: target.name,
@@ -1558,7 +1691,8 @@
     const failed = roll < dc;
     let outcome = 'resisted';
     if (failed) {
-      if (mode === 'prone') {
+      if (mode === 'prone' && immuneToCondition(target, 'prone')) outcome = 'immune';
+      else if (mode === 'prone') {
         target.conditions.set('prone', 99);    // cleared by stand-up
         outcome = 'prone';
       } else {
@@ -1603,20 +1737,18 @@
     // simplification — it takes two turns to fully recover from prone+grapple.
     if (c.conditions.has('grappled')) {
       const grappler = combatants.find(d => d.id === c._grappledBy);
-      if (!grappler || grappler.dead || grappler.downed) {
-        c.conditions.delete('grappled');
-        c._grappledBy = null;
-        events.push({ type: 'condition-ended', round, who: c.id, name: c.name,
-                      condition: 'grappled', reason: 'grappler-down' });
+      const hold = infoOf(c, 'grappled');
+      const lost = !grappler || grappler.dead || grappler.downed || isHelpless(grappler);
+      const away = !lost && typeof CrucibleSpatial !== 'undefined' && typeof grappler.x === 'number' && typeof c.x === 'number'
+        && CrucibleSpatial.combatDistance(grappler, c) > Math.max(hold.reach || 1, grappler.naturalReach || 1);
+      if (lost || away) {
+        endCondition(c, 'grappled', events, round, lost ? 'grappler-down' : 'out of reach');
         c.movementBudgetThisTurn = effectiveSpeed(c);  // recompute now that grapple is gone
       } else {
-        const dc = maneuverDc(grappler);
+        const dc = hold.dc || maneuverDc(grappler);
         const roll = rollD20(rng, 0) + maneuverSaveBonus(c);
         if (roll >= dc) {
-          c.conditions.delete('grappled');
-          c._grappledBy = null;
-          events.push({ type: 'condition-ended', round, who: c.id, name: c.name,
-                        condition: 'grappled', reason: 'escaped', roll, dc });
+          endCondition(c, 'grappled', events, round, 'escaped', { roll, dc });
           c.movementBudgetThisTurn = effectiveSpeed(c);  // recompute now that grapple is gone
         } else {
           events.push({ type: 'grapple-escape-failed', round, who: c.id, name: c.name, roll, dc });
@@ -1649,8 +1781,12 @@
     const from = at(c);
     const stepped = [];
     let spent = 0;
+    const dread = fearSource(c, combatants);
     for (const cell of path) {
       const z = typeof cell.z === 'number' ? cell.z : (c.z || 0);
+      // The frightened won't move closer to what they fear.
+      if (dread && CrucibleSpatial.combatDistance({ x: cell.x, y: cell.y, z, sizeCells: c.sizeCells }, dread)
+          < CrucibleSpatial.combatDistance(c, dread)) break;
       // OoA detection: any enemy adjacent before step, not after.
       // v3.3 Disengage: a disengaged mover provokes no opportunity attacks
       // this turn — skip the entire enemy scan. Flyby never provokes in flight.
@@ -1658,6 +1794,7 @@
         for (const d of combatants) {
           if (d.side === c.side || d.dead || d.downed) continue;
           if (!d.reactionAvailableThisRound) continue;
+          if (isHelpless(d) || d.conditions.has('blinded') || !mayHarm(d, c)) continue;
           const reach = d.naturalReach || 1;
           // Footprint-aware: measure the defender against the mover's whole
           // footprint at the previous and current anchor.
@@ -1671,6 +1808,7 @@
         }
       }
       if (c.dead || c.downed) break;
+      if (has(c, NO_SPEED) || isHelpless(c)) break;     // stopped in its tracks
       c.x = cell.x;
       c.y = cell.y;
       c.z = z;
@@ -1683,6 +1821,7 @@
         from, to: at(c), path: stepped, reason: reason || 'engage',
       });
     }
+    c._movedThisTurn = (c._movedThisTurn || 0) + spent;
     return spent;
   }
 
@@ -1704,7 +1843,7 @@
     const ability = action.saveAbility || 'dex';
     if (ability !== 'str' && ability !== 'dex') return false;
     const tc = target.conditions;
-    return !!(tc && (tc.has('stunned') || tc.has('paralyzed') || tc.has('unconscious')));
+    return !!tc && has(target, ['stunned', 'paralyzed', 'petrified', 'unconscious']);
   }
 
   // ─────────── Resolve a save effect ───────────
@@ -1764,6 +1903,7 @@
         }
         passed = (roll + broadcastSaveBonus) + sb + coverSaveBonus >= action.saveDc;
       }
+      if (!passed && !action.autoHit && resistsLegendary(t, action, events, round)) passed = true;
       let dmgList;
       if (passed && action.halfOnSave) dmgList = action.damageOnFail; // half later
       else if (passed)                 dmgList = action.damageOnSave || [];
@@ -1778,22 +1918,25 @@
         dmg += raw;
         if (t.damageTypesReceivedThisTurn) t.damageTypesReceivedThisTurn.add(dc.type);
       }
-      // Apply condition on fail if specified.
-      if (!passed && action.condition) {
-        t.conditions.set(action.condition, 1);    // v1 fixed duration
-      }
       // Apply damage to target.
       if (dmg > 0) {
         t.hp = Math.max(0, t.hp - dmg);
         if (t.side === 'pc' && t.hp === 0 && !t.downed) t.downed = true;
         if (t.side === 'monster' && t.hp === 0 && !t.dead) t.dead = true;
         totalDmg += dmg;
+        wake(t, events, round);
       }
       const saveEvt = { round, type:'save', actor: me.name, target: t.name,
                         action: action.sourceActionName, roll, passed, damageDealt: dmg };
       if (action.autoHit) saveEvt.autoHit = true;
       if (coverName) saveEvt.cover = coverName;
       events.push(saveEvt);
+      if (!passed && action.condition) {
+        for (const n of [action.condition, ...(action.also || [])]) {
+          applyCondition(t, n, { lasts: action.lasts, dc: action.saveDc, ability: action.saveAbility,
+                                 maxSize: action.maxSize, reach: actionRange(action) }, me, events, round);
+        }
+      }
     }
     return { totalDmg };
   }
@@ -1917,6 +2060,8 @@
         t.downed = false;
         t.hp = Math.min(t.maxHp, amount);
         revives++;
+        // Whoever was at 0 HP wakes up on the floor.
+        if (t.conditions) t.conditions.set('prone', 99);
       } else if (!t.downed && !t.dead) {
         t.hp = Math.min(t.maxHp, t.hp + amount);
       }
@@ -1953,6 +2098,7 @@
       }
     }
     if (target.damageTypesReceivedThisTurn) target.damageTypesReceivedThisTurn.add(type);
+    wake(target, events, round);
     events.push({ round, type:'damage', actor: attackerName, target: target.name,
                   action: actionName, amount, dmgType: type });
   }
@@ -2104,6 +2250,8 @@
             base.damageOnFail  = dmgEntry;
             base.damageOnSave  = base.halfOnSave ? dmgEntry.map(d => ({ ...d, half:true })) : [];
             base.condition     = (a.save && a.save.condition) || null;
+            // Most spells let the target try again each turn.
+            base.lasts         = { ends: (a.save && a.save.lasts) || 'save' };
           }
           return base;
         }).filter(a => a.cost !== 'bonus')
@@ -2149,12 +2297,18 @@
         return { kind: 'disengage-retreat', path: retreat.path,
                  reason: role + ' pinned by ' + adjacentEnemies.length + ' melee' };
       }
-      // No escape route → Dodge instead (fight defensively).
-      return { kind: 'dodge', reason: role + ' pinned, no retreat path' };
+      // No escape route → Dodge instead (fight defensively), but not turn after
+      // turn: two sides that can't hurt each other never finish.
+      c._cornered = !c._cornered;
+      if (c._cornered) return { kind: 'dodge', reason: role + ' pinned, no retreat path' };
+      return null;
     }
+    c._cornered = false;
 
     // 2. Dodge: badly hurt frontline holding a chokepoint.
-    if (role === 'frontline' && hpFrac < 0.35 && adjacentEnemies.length >= 2) {
+    // Every other turn, for the same reason.
+    c._braced = role === 'frontline' && hpFrac < 0.35 && adjacentEnemies.length >= 2 && !c._braced;
+    if (c._braced) {
       return { kind: 'dodge',
                reason: 'frontline at ' + Math.round(hpFrac * 100) + '% HP vs ' + adjacentEnemies.length + ' melee' };
     }
@@ -2177,7 +2331,7 @@
       const allyAlsoAdjacent = all.some(a => a.side === c.side && a !== c
         && !a.dead && !a.downed
         && CrucibleSpatial.combatDistance(a, tgt) <= 1);
-      if (allyAlsoAdjacent && canManhandle(c, tgt) && !tgt._shoveProneUsed && !tgt.conditions.has('prone')) {
+      if (allyAlsoAdjacent && canManhandle(c, tgt) && !immuneToCondition(tgt, 'prone') && !tgt._shoveProneUsed && !tgt.conditions.has('prone')) {
         return { kind: 'shove', target: tgt, mode: 'prone',
                  reason: 'prone sets up ally advantage' };
       }
@@ -2236,6 +2390,10 @@
       return;
     }
 
+    const saves = c.side === 'monster' ? candidates.filter(a => a.kind === 'save') : [];
+    if (saves.length) resolveBonusSave(c, all, saves, map, rng, events, round, tally);
+    if (!c.bonusActionAvailable) return;
+
     const atkAct = candidates.find(a => a.kind === 'attack');
     if (atkAct) {
       const tgt = pickEnemyTarget(c, all, tactics, rng, atkAct);
@@ -2263,6 +2421,25 @@
     }
   }
 
+  // A bonus action that calls for a save (a gaze, a burst of spores): use it
+  // if it catches someone from here.
+  function resolveBonusSave(c, all, list, map, rng, events, round, tally) {
+    if (typeof CrucibleSpatial === 'undefined') return;
+    for (const act of list) {
+      if (act.menu) continue;
+      const area = act.shape && act.shape !== 'single';
+      const aim = area ? bestAim(c, act, all, map) : null;
+      const t = area ? null : aliveEnemies(c, all).filter(e => CrucibleSpatial.combatDistance(c, e) <= actionRange(act)
+        && CrucibleSpatial.hasLineOfSight(map, c, e)).sort((a, b) => a.hp - b.hp)[0];
+      if (!aim && !t) continue;
+      c.bonusActionAvailable = false;
+      consumeUse(c, act);
+      const r = area ? resolveAoE(c, act, all, map, rng, events, round, aim) : resolveSave(c, [t], act, rng, events, round, all);
+      tally(c.side, act.sourceActionName || act.name, 'save', r.totalDmg > 0, r.totalDmg, 0, 0, 0);
+      return;
+    }
+  }
+
   // ─────────── Turn-loop helpers for a 3D fight ───────────
   // Set an action aside for the rest of the turn and hand the action back, so
   // the next pass picks something else (or closes in if nothing is left).
@@ -2272,9 +2449,87 @@
     c.actionsAvailable += 1;
   }
 
+  function cannotApproach(c, combatants) {
+    return effectiveSpeed(c) === 0 || !!fearSource(c, combatants);
+  }
+
+  // One legendary action for `boss`, right after someone else's turn: the
+  // option worth most per use, if any is worth anything from where it can get.
+  function legendaryAction(boss, combatants, map, rng, events, round, tally) {
+    const L = boss.legendary;
+    if (!(L.left > 0) || boss.dead || boss.downed || isHelpless(boss) || typeof CrucibleSpatial === 'undefined') return;
+    const foes = aliveEnemies(boss, combatants);
+    if (!foes.length) return;
+    const own = (boss.monster && boss.monster.parsedActions) || [];
+    const ctx = { livingEnemyCount: foes.length };
+    const single = a => ({ ...a, aoeTargets: 1 });
+    let best = null;
+    for (const o of L.options) {
+      if (o.unsimulated || o.cost > L.left || (o.once && L.used.has(o.name))) continue;
+      const act = o.action || own.find(a => a.sourceActionName === o.attack);
+      if (!act || act.menu || !isAvailable(boss, act)) continue;
+      const area = act.kind === 'save' && act.shape && act.shape !== 'single';
+      // Where it could use it from: here, or along a move the option grants.
+      const budget = o.move && !cannotApproach(boss, combatants) ? Math.floor(effectiveSpeed(boss) * o.move) : 0;
+      const near = nearestEnemy(boss, combatants);
+      const path = budget && CrucibleSpatial.combatDistance(boss, near) > 1
+        ? CrucibleSpatial.findPath(boss, near, map, moveOpts(boss, combatants, budget, { stopWhenAdjacent: near })) : [];
+      for (const cut of path.length ? [0, path.length] : [0]) {
+        const end = cut ? path[cut - 1] : boss;
+        const from = { x: end.x, y: end.y, z: end.z || 0, sizeCells: boss.sizeCells };
+        let value = 0, target = null;
+        if (area) {
+          const aim = bestAim(boss, act, combatants, map, from);
+          if (aim) value = aim.enemies.reduce((n, t) => n + actionEv(single(act), t, ctx), 0) + (act.condition ? aim.enemies.length * 4 : 0);
+        } else {
+          for (const t of foes) {
+            const need = act.kind === 'attack' ? Math.max(actionRange(act), actionMeleeReach(boss, act)) : actionRange(act);
+            if (CrucibleSpatial.combatDistance(from, t) > need || !CrucibleSpatial.hasLineOfSight(map, from, t)) continue;
+            const v = actionEv(single(act), t, ctx) * (o.count || 1) + (act.condition ? 4 : 0);
+            if (v > value) { value = v; target = t; }
+          }
+        }
+        if (value > 0 && (!best || value / o.cost > best.value / best.o.cost + 1e-9)) best = { o, act, area, value, target, path: path.slice(0, cut) };
+      }
+    }
+    if (!best) return;
+    L.left -= best.o.cost;
+    L.used.add(best.o.name);
+    events.push({ type: 'legendary', round, who: boss.id, name: boss.name, action: best.o.name, left: L.left });
+    if (best.path.length) {
+      const calm = boss.disengagedThisTurn;
+      boss.disengagedThisTurn = calm || !!best.o.safeMove;
+      executePath(boss, best.path, 'legendary', combatants, rng, events, round);
+      boss.disengagedThisTurn = calm;
+      if (boss.dead || boss.downed) return;
+    }
+    let dealt = 0, hit = false;
+    const down = foes.filter(t => t.dead || t.downed).length;
+    if (best.area) {
+      const r = resolveAoE(boss, best.act, combatants, map, rng, events, round);
+      if (r) { dealt = r.totalDmg; hit = dealt > 0; }
+    } else if (best.act.kind === 'save') {
+      dealt = resolveSave(boss, [best.target], best.act, rng, events, round, combatants).totalDmg;
+      hit = dealt > 0;
+    } else {
+      for (let i = 0; i < (best.o.count || 1) && !best.target.dead && !best.target.downed; i++) {
+        const r = resolveAttackMonster(boss, best.target, best.act, rng, events, round, combatants);
+        for (const [type, n] of Object.entries(r.damageByType || {})) {
+          applyDamage(best.target, n, type, boss, events, round, boss.name, best.o.name);
+          dealt += n;
+        }
+        hit = hit || r.hit;
+      }
+    }
+    settleFalls(combatants, map, rng, events, round);
+    tally('monster', 'Legendary: ' + best.o.name, 'legendary', hit, dealt, 0, foes.filter(t => t.dead || t.downed).length - down, 0);
+  }
+
   // Nothing usable from here: spend the turn getting closer.
   function closeIn(c, combatants, map, rng, events, round, tally, unreachable) {
     const t = c._chase;
+    // Held or too frightened to close, with nothing to throw: defend.
+    if (!t && c._blocked && cannotApproach(c, combatants)) { resolveDodge(c, events, round); return; }
     if (!t || t.dead || t.downed || typeof CrucibleSpatial === 'undefined') return;
     c._chase = null;
     if (t.flySpeed > 0 && CrucibleSpatial.isAirborne(map, t)) {
@@ -2407,12 +2662,38 @@
 
     let winner = null;
     let round = 1;
+    const standing = () => {
+      if (!combatants.some(x => x.side === 'pc' && !x.downed && !x.dead)) return 'monster';
+      return combatants.some(x => x.side === 'monster' && !x.dead) ? null : 'pc';
+    };
+    // Everything that happens as a turn ends. Returns the winner, if any.
+    function afterTurn(slot) {
+      const c = slot.c;
+      settleFalls(combatants, map, rng, events, round);
+      if (!slot.extra && !c.dead && !c.downed) tickConditions(c, combatants, rng, events, round);
+      c._acting = false;
+      let won = standing();
+      for (const boss of combatants) {
+        if (won) break;
+        if (boss === c || !boss.legendary) continue;
+        legendaryAction(boss, combatants, map, rng, events, round, tally);
+        won = standing();
+      }
+      return won;
+    }
     while (round <= 25 && !winner) {
       for (const slot of slots) {
         const c = slot.c;
         if (c.dead || c.downed) continue;
-        const skip = turnStart(c, round, rng, events);
-        if (skip) continue;
+        c._acting = !slot.extra;
+        c._movedThisTurn = 0;
+        startTurnConditions(c, combatants, events, round);
+        if (c.legendary && !slot.extra) { c.legendary.left = c.legendary.max; c.legendary.used.clear(); }
+        if (turnStart(c, round, rng, events)) {
+          events.push({ type: 'cannot-act', round, who: c.id, name: c.name, why: HELPLESS.find(n => c.conditions.has(n)) });
+          if ((winner = afterTurn(slot))) break;
+          continue;
+        }
 
         // Reset per-turn action budgets.
         c.actionsAvailable = 1;
@@ -2461,7 +2742,7 @@
         let _firstActionOfTurn = true;
         const _MAX_ACTIONS_PER_TURN = 10;
         let _actionSafety = _MAX_ACTIONS_PER_TURN;
-        while (c.actionsAvailable > 0 && !winner && _actionSafety-- > 0) {
+        while (c.actionsAvailable > 0 && !winner && _actionSafety-- > 0 && !c.dead && !c.downed && !isHelpless(c)) {
         c.actionsAvailable -= 1;
         // Heal triage runs once at most per turn (first action only).
         const heal = _firstActionOfTurn ? healTriage(c, all, round) : null;
@@ -2620,6 +2901,7 @@
                   dist = CrucibleSpatial.combatDistance(c, tgtCandidate);
                 }
                 if (dist > need) {
+                  if (cannotApproach(c, combatants)) { blockAction(c, action, null); continue; }
                   const dashed = executeMove(c, tgtCandidate, effectiveSpeed(c), 'dash',
                     combatants, map, rng, events, round, need);
                   if (dashed > 0) {
@@ -2681,6 +2963,9 @@
                            && CrucibleSpatial.canAttackFrom(c, tgtCandidate, action, map)) {
                   // Can't close to melee this turn but a throw is in range and
                   // LOS with ammo left → fall through to attack (throws).
+                } else if (cannotApproach(c, combatants)) {
+                  blockAction(c, action, null);
+                  continue;
                 } else {
                   // Can't melee, can't/shouldn't throw (out of range or out of
                   // ammo) → Dash to close for a melee engage next turn.
@@ -2708,6 +2993,10 @@
                       combatants, rng, events, round);
                     c.movementBudgetThisTurn = Math.max(0, c.movementBudgetThisTurn - stepped);
                     if (c.dead || c.downed) continue;
+                  }
+                  if (!CrucibleSpatial.canAttackFrom(c, tgtCandidate, action, map) && cannotApproach(c, combatants)) {
+                    blockAction(c, action, null);
+                    continue;
                   }
                   // Step 2: if STILL can't attack, try Dash.
                   if (!CrucibleSpatial.canAttackFrom(c, tgtCandidate, action, map)) {
@@ -2957,7 +3246,7 @@
         }
         // v3: bonus-action phase. One bonus-cost action may fire per turn if
         // the combatant is still standing and a useful one is available.
-        if (!winner && !c.dead && !c.downed && c.bonusActionAvailable) {
+        if (!winner && !c.dead && !c.downed && !isHelpless(c) && c.bonusActionAvailable) {
           resolveBonusAction(c, all, tactics, map, rng, events, round, tally);
         }
         // v2 terrain: damaging-cell trigger if combatant ends turn standing on it.
@@ -2977,12 +3266,7 @@
             }
           }
         }
-        settleFalls(combatants, map, rng, events, round);
-        // End-of-turn end check.
-        const pcsAlive = combatants.some(x => x.side === 'pc' && !x.downed && !x.dead);
-        const monAlive = combatants.some(x => x.side === 'monster' && !x.dead);
-        if (!pcsAlive) { winner = 'monster'; break; }
-        if (!monAlive) { winner = 'pc';      break; }
+        if ((winner = afterTurn(slot))) break;
       }
       // v2: reset reactions at end of round so OoAs can fire again.
       for (const cc of combatants) cc.reactionAvailableThisRound = true;
@@ -3224,6 +3508,9 @@
     // 3D: flight, falling, size limits, aimed areas
     monsterMovement, sizeRank, canManhandle, canFlyNow, moveOpts, settleFalls, dropBehind,
     bestAim, positionForAoE, betterArea,
+    // Conditions and legendary actions
+    applyCondition, endCondition, startTurnConditions, immuneToCondition, isHelpless,
+    fearSource, mayHarm, helplessCrit, resistsLegendary, legendaryAction,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = Crucible;

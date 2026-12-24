@@ -219,13 +219,15 @@ test('turnStart: downed combatant has shouldSkip=true', () => {
   const skip = Crucible.turnStart(c, 1, Crucible.makeRng(1), ev);
   assertEq(skip, true);
 });
-test('turnStart: incapacitated condition skips turn but decrements', () => {
+test('turnStart: incapacitated condition costs the turn, then counts down at its end', () => {
   const c = { downed:false, dead:false,
               conditions: new Map([['incapacitated', 2]]),
               regeneration:null, damageTypesReceivedThisTurn:new Set(),
               damageTypesReceivedLastTurn:new Set() };
   const skip = Crucible.turnStart(c, 1, Crucible.makeRng(1), []);
   assertEq(skip, true);
+  assertEq(c.conditions.get('incapacitated'), 2);
+  Crucible.tickConditions(c, [c], Crucible.makeRng(1), [], 1);
   assertEq(c.conditions.get('incapacitated'), 1);
 });
 test('turnStart: regen ticks when no suppression damage received last turn', () => {
@@ -3447,6 +3449,164 @@ test('3D: walkers obey the ground everywhere, over many fights', () => {
       assertTrue(CrucibleSpatial.pathCost(e.path) <= 6, 'moved too far');
     }
   }
+});
+
+// ═══════════════════ Conditions: how long, on whom, and what they do ═══════════════════
+const low = () => 0.001, high = () => 0.999;      // every die shows 1 / its maximum
+function gaze(more) {
+  return { sourceActionName: 'Test Gaze', kind: 'save', saveAbility: 'con', saveDc: 15, halfOnSave: false,
+           damageOnFail: [], damageOnSave: [], condition: 'stunned', range: 12, ...more };
+}
+const mob = (id, x, y, more) => body(id, 'monster', x, y, 0, { monster: { abilities: {} }, ...more });
+
+test('conditions: a stun from a failed save costs the victim its turn', () => {
+  const a = mob('A', 0, 0), t = mob('T', 3, 0, { side: 'pc', monster: null, pm: { abilities: {}, identity: {}, profs: {} } }), ev = [];
+  Crucible.resolveSave(a, [t], gaze(), low, ev, 1, [a, t]);
+  assertTrue(t.conditions.has('stunned'));
+  assertEq(Crucible.turnStart(t, 2, low, ev), true, 'turn lost');
+  Crucible.tickConditions(t, [a, t], low, ev, 2);
+  assertEq(t.conditions.has('stunned'), false, 'over when that turn ends');
+});
+test('conditions: "save ends" repeats the save each turn', () => {
+  const a = mob('A', 0, 0), t = mob('T', 3, 0), ev = [];
+  Crucible.applyCondition(t, 'frightened', { lasts: { ends: 'save' }, dc: 15, ability: 'wis' }, a, ev, 1);
+  Crucible.tickConditions(t, [a, t], low, ev, 1);
+  assertTrue(t.conditions.has('frightened'), 'failed');
+  Crucible.tickConditions(t, [a, t], high, ev, 2);
+  assertEq(t.conditions.has('frightened'), false);
+  assertEq(ev[ev.length - 1].reason, 'saved');
+});
+test('conditions: "until the start of the attacker\'s next turn" ends exactly then', () => {
+  const a = mob('A', 0, 0), t = mob('T', 1, 0), all = [a, t], ev = [];
+  Crucible.applyCondition(t, 'poisoned', { lasts: { ends: 'sourceStart' } }, a, ev, 1);
+  Crucible.tickConditions(t, all, low, ev, 1);
+  assertTrue(t.conditions.has('poisoned'), 'outlasts its own turn');
+  Crucible.startTurnConditions(a, all, ev, 2);
+  assertEq(t.conditions.has('poisoned'), false);
+});
+test('conditions: one landing during the victim\'s own turn lasts through its next', () => {
+  const a = mob('A', 0, 0), t = mob('T', 1, 0, { _acting: true });
+  Crucible.applyCondition(t, 'blinded', { lasts: { ends: 'targetEnd' } }, a, [], 1);
+  Crucible.tickConditions(t, [a, t], low, [], 1);
+  assertTrue(t.conditions.has('blinded'));
+  Crucible.tickConditions(t, [a, t], low, [], 2);
+  assertEq(t.conditions.has('blinded'), false);
+});
+test('conditions: immunity and size limits are respected', () => {
+  const a = mob('A', 0, 0), ev = [];
+  const t = mob('T', 1, 0, { monster: { abilities: {}, conditionImmunities: ['Poisoned', 'Exhausted'] }, sizeRank: 4 });
+  assertEq(Crucible.applyCondition(t, 'poisoned', {}, a, ev, 1), false);
+  assertEq(ev[0].type, 'condition-immune');
+  assertEq(Crucible.applyCondition(t, 'prone', { maxSize: 3 }, a, ev, 1), false, 'Huge, limit Large');
+  assertEq(Crucible.damageMultiplier({ monster: { immunitiesText: 'Fire; Poisoned' } }, 'poison'), 1, 'Poisoned is not poison damage');
+});
+test('conditions: a grapple needs no save, brings what it says, and all of it ends together', () => {
+  const a = mob('A', 0, 0), t = mob('T', 1, 0), all = [a, t], ev = [];
+  Crucible.applyAttackRider(a, t, { rider: { condition: 'grappled', auto: true, escapeDc: 14, also: ['restrained'], duration: 99 } }, high, ev, 1);
+  assertEq([t.conditions.has('grappled'), t.conditions.has('restrained'), t._grappledBy], [true, true, 'A']);
+  Crucible.applyTurnStartRecovery(t, all, low, ev, 2);
+  assertTrue(t.conditions.has('grappled'), 'a failed escape');
+  a.conditions.set('stunned', 1);
+  Crucible.applyTurnStartRecovery(t, all, low, ev, 3);
+  assertEq([t.conditions.has('grappled'), t.conditions.has('restrained')], [false, false], 'a stunned grappler lets go');
+});
+test('conditions: a charge has to be a charge', () => {
+  const a = mob('A', 0, 0), t = mob('T', 1, 0), gore = { rider: { condition: 'prone', auto: true, charge: 4, duration: 99 } };
+  Crucible.applyAttackRider(a, t, gore, high, [], 1);
+  assertEq(t.conditions.has('prone'), false);
+  a._movedThisTurn = 5;
+  Crucible.applyAttackRider(a, t, gore, high, [], 1);
+  assertEq(t.conditions.has('prone'), true);
+});
+test('conditions: hits on the paralyzed are criticals from beside them only', () => {
+  const t = mob('T', 1, 0); t.conditions.set('paralyzed', 1);
+  assertEq([Crucible.helplessCrit(mob('A', 0, 0), t), Crucible.helplessCrit(mob('B', 5, 0), t)], [true, false]);
+});
+test('conditions: the frightened keep away and the charmed hold back', () => {
+  const map = { width: 20, height: 20, blocked: null };
+  const c = mob('C', 10, 0, { _mapRef: map }), scary = mob('S', 2, 0, { side: 'pc' }), all = [c, scary];
+  Crucible.applyCondition(c, 'frightened', { lasts: { ends: 'save' }, dc: 10 }, scary, [], 1);
+  assertEq(Crucible.executeMove(c, scary, 6, 'engage', all, map, low, [], 1), 0, 'will not come closer');
+  assertEq(Crucible.attackAdvantageState(c, scary, { actionRange: 'melee' }, all), -1);
+  scary.dead = true;
+  assertEq(Crucible.fearSource(c, all), null, 'nothing left to fear');
+  scary.dead = false;
+  Crucible.applyCondition(c, 'charmed', {}, scary, [], 1);
+  assertEq(Crucible.aliveEnemies(c, all).length, 0, 'will not attack its charmer');
+});
+test('conditions: petrified resists everything; damage wakes a sleeper', () => {
+  const t = mob('T', 1, 0), ev = []; t.conditions.set('petrified', 1);
+  assertEq(Crucible.damageMultiplier(t, 'fire'), 0.5);
+  const z = mob('Z', 2, 0);
+  Crucible.applyCondition(z, 'unconscious', { lasts: { ends: 'save', wakes: true }, dc: 15 }, t, ev, 1);
+  assertTrue(z.conditions.has('prone'), 'falls down');
+  Crucible.applyDamage(z, 3, 'fire', t, ev, 1, 'T', 'x');
+  assertEq([z.conditions.has('unconscious'), z.conditions.has('prone')], [false, true]);
+});
+test('conditions: the helpless take no opportunity attacks; regeneration works in its sleep', () => {
+  const map = { width: 10, height: 10, blocked: null }, ev = [];
+  const guard = mob('G', 1, 0, { reactionAvailableThisRound: true, monster: { abilities: {}, parsedActions: [{ kind: 'attack', actionRange: 'melee', toHit: 50, reach: 5, damage: [{ dice: '1d4', mod: 0, type: 'slashing' }] }] } });
+  const runner = mob('R', 0, 0, { side: 'pc', _mapRef: map });
+  guard.conditions.set('stunned', 2);
+  Crucible.executePath(runner, [{ x: 0, y: 1 }, { x: 0, y: 2 }, { x: 0, y: 3 }], 'engage', [guard, runner], low, ev, 1);
+  assertEq(ev.filter(e => e.type === 'opportunity-attack').length, 0);
+  guard.hp = 20; guard.regeneration = { amount: 5, suppressedBy: [], minHpToRegen: 1 };
+  assertEq([Crucible.turnStart(guard, 1, low, ev), guard.hp], [true, 25]);
+});
+
+// ═══════════════════ Legendary actions ═══════════════════
+function legend(options, more) {
+  return { name: 'Test Tyrant', cr: 10, hp: 200, ac: 18, size: 'Large', initiative: -20, fmRole: 'brute', speed: { walk: 40 }, abilities: {},
+    parsedActions: [{ sourceActionName: 'Claw', kind: 'attack', actionRange: 'melee', toHit: 8, reach: 5, damage: [{ dice: '2d6', mod: 4, type: 'slashing' }] }],
+    parsedLegendary: { uses: 3, options }, ...more };
+}
+function legendTrial(monster, seed, rooted) {
+  const party = ['q0', 'q1', 'q2'].map(id => { const p = makePcMelee(5, 60, 16, id); p.id = id; if (rooted) p.combat.speed = 0; return p; });
+  party._encounter = { map: { width: 20, height: 20, blocked: null },
+    placement: [{ id: 'pc:q0', x: 9, y: 5 }, { id: 'pc:q1', x: 11, y: 5 }, { id: 'pc:q2', x: 10, y: 4 }, { id: 'b:1', x: 10, y: 8 }] };
+  return Crucible.runTrial(party, [{ pickId: 'b', count: 1, monster }], { aiHint: 'focus' }, Crucible.makeRng(seed || 2));
+}
+test('legendary: spent between other turns, never more than it has, refilled each round', () => {
+  const t = legendTrial(legend([{ name: 'Swipe', cost: 1, attack: 'Claw', count: 1 }]));
+  const perRound = {};
+  let last = null;
+  for (const e of t.events) {
+    if (e.type === 'legendary') { perRound[e.round] = (perRound[e.round] || 0) + 1; assertTrue(e.left >= 0); last = e; }
+  }
+  assertTrue(last, 'used some');
+  assertTrue(Object.values(perRound).every(n => n <= 3), JSON.stringify(perRound));
+  assertTrue(t.perAction.some(r => r.name === 'Legendary: Swipe' && r.uses > 0), 'shows in the action table');
+});
+test('legendary: costs and once-a-round limits hold, and what cannot be simulated is skipped', () => {
+  const t = legendTrial(legend([{ name: 'Big', cost: 2, attack: 'Claw', count: 2 }, { name: 'Roar', cost: 1, once: true, attack: 'Claw', count: 1 }, { name: 'Detect', cost: 1, unsimulated: true }]));
+  const by = {};
+  for (const e of t.events) if (e.type === 'legendary') (by[e.round] = by[e.round] || []).push(e.action);
+  for (const used of Object.values(by)) {
+    assertTrue(used.filter(n => n === 'Roar').length <= 1 && used.filter(n => n === 'Big').length <= 1 && !used.includes('Detect'), used.join());
+  }
+});
+test('legendary: it can move first, and does nothing while helpless', () => {
+  const m = legend([{ name: 'Pounce', cost: 1, move: 0.5, attack: 'Claw', count: 1 }]);
+  assertTrue(legendTrial(m, 2, true).events.some(e => e.type === 'move' && e.reason === 'legendary'), 'pounces');
+  const boss = mob('B', 5, 5, { legendary: { max: 3, left: 3, options: m.parsedLegendary.options, used: new Set() }, monster: { ...m } });
+  const foe = body('p', 'pc', 6, 5, 0), ev = [];
+  boss.conditions.set('stunned', 2);
+  Crucible.legendaryAction(boss, [boss, foe], { width: 20, height: 20, blocked: null }, low, ev, 1, () => {});
+  assertEq(ev.length, 0);
+});
+test('legendary resistance: spent on what matters, not on being knocked over', () => {
+  const t = mob('T', 1, 0, { legendaryResist: 1 }), a = mob('A', 0, 0), ev = [];
+  Crucible.resolveSave(a, [t], gaze({ condition: 'prone' }), low, ev, 1, [a, t]);
+  assertEq([t.legendaryResist, t.conditions.has('prone')], [1, true]);
+  Crucible.resolveSave(a, [t], gaze(), low, ev, 1, [a, t]);
+  assertEq([t.legendaryResist, t.conditions.has('stunned')], [0, false]);
+  Crucible.resolveSave(a, [t], gaze(), low, ev, 1, [a, t]);
+  assertEq(t.conditions.has('stunned'), true, 'none left');
+});
+test('a magical "range 120 ft." attack is not limited like a thrown weapon', () => {
+  const m = r => ({ name: 'X', hp: 1, ac: 10, parsedActions: [{ sourceActionName: 'Bolt', kind: 'attack', actionRange: 'both', thrown: true, reach: 5, range: r, damage: [] }] });
+  const ammo = r => Crucible.ammoRemaining(Crucible.buildCombatants([], [{ pickId: 'm', count: 1, monster: m(r) }], low, false)[0], { sourceActionName: 'Bolt' });
+  assertEq([ammo([120, null]), ammo([20, 60])], [Infinity, 2]);
 });
 </script>
 </body>

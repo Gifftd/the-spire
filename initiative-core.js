@@ -32,6 +32,8 @@
       ac: int(c.ac, 10),
       conditions: Array.isArray(c.conditions) ? c.conditions.slice() : [],
       condTimers: Object.assign({}, c.condTimers),
+      condSaves: Object.assign({}, c.condSaves),     // { cond: { ability, dc } } — repeats the save each turn
+      condEnds: Object.assign({}, c.condEnds),       // { cond: { by, name, at:'start'|'end', skip? } }
       deathSaves: { ok: int(ds.ok, 0), fail: int(ds.fail, 0) },
       reactionUsed: !!c.reactionUsed,
       notes: c.notes || '',
@@ -88,7 +90,54 @@
 
   function removeCondition(c, cond) {
     c.conditions = c.conditions.filter(x => x !== cond);
-    if (c.condTimers) delete c.condTimers[cond];
+    ['condTimers', 'condSaves', 'condEnds'].forEach(k => { if (c[k]) delete c[k][cond]; });
+  }
+
+  // Mutates c: put conditions on it, with how they end. lasts is what the
+  // stat block reader found ({ ends, rounds, … }, see detectLasts); dc and
+  // ability are the save that caused it. src is whoever did it. onTurn = it is
+  // c's own turn now, which doesn't count toward "its next turn".
+  // Returns the names actually added.
+  function addConditions(c, names, opts) {
+    const o = opts || {}, l = o.lasts || {}, added = [];
+    ['condTimers', 'condSaves', 'condEnds'].forEach(k => { c[k] = c[k] || {}; });
+    const all = names.filter(Boolean);
+    if (all.includes('Unconscious') && !all.includes('Prone')) all.push('Prone');
+    all.forEach(cond => {
+      if (c.conditions.includes(cond)) return;
+      c.conditions.push(cond);
+      added.push(cond);
+      if (cond === 'Prone' || cond === 'Grappled') return;     // until they stand up / get free
+      const extra = o.onTurn ? 1 : 0;
+      if (l.ends === 'targetEnd') c.condTimers[cond] = 1 + extra;
+      else if (l.ends === 'rounds') c.condTimers[cond] = Math.max(1, l.rounds || 1) + extra;
+      else if (l.ends === 'save' && (l.saveDc || o.dc)) c.condSaves[cond] = { ability: l.saveAbility || o.ability || 'con', dc: l.saveDc || o.dc };
+      else if (l.ends === 'targetStart') c.condEnds[cond] = { by: c.id, name: c.name, at: 'start' };
+      else if ((l.ends === 'sourceStart' || l.ends === 'sourceEnd') && o.src) {
+        c.condEnds[cond] = { by: o.src.id, name: o.src.name, at: l.ends === 'sourceStart' ? 'start' : 'end' };
+        if (l.ends === 'sourceEnd' && o.srcOnTurn) c.condEnds[cond].skip = 1;
+      }
+    });
+    return added;
+  }
+
+  // Mutates list: end what lasts until this creature's turn starts / ends.
+  function endOnTurn(list, who, at) {
+    const over = [];
+    list.forEach(c => Object.keys(c.condEnds || {}).forEach(cond => {
+      const e = c.condEnds[cond];
+      if (!c.conditions.includes(cond)) { delete c.condEnds[cond]; return; }
+      if (String(e.by) !== String(who.id) || e.at !== at) return;
+      if (e.skip) { delete e.skip; return; }
+      removeCondition(c, cond);
+      over.push({ name: c.name, cond });
+    }));
+    return over;
+  }
+
+  // The condition that costs c its turn and reactions, or ''.
+  function cannotAct(c) {
+    return ['Unconscious', 'Petrified', 'Paralyzed', 'Stunned', 'Incapacitated'].find(x => c.conditions.includes(x)) || '';
   }
 
   // Mutates c: a death saving throw, from the number on the d20. Returns
@@ -165,7 +214,8 @@
     }
     if (dir > 0) {
       const leaving = list[state.activeIndex];
-      if (leaving) res.expired = tickTimers(leaving);
+      if (leaving) res.expired = tickTimers(leaving).concat(endOnTurn(list, leaving, 'end'));
+      res.expired = res.expired.concat(endOnTurn(list, list[i], 'start'));
       list[i].reactionUsed = false;
     }
     res.moved = true;
@@ -251,7 +301,7 @@
   }
 
   const api = {
-    normalize, isOut, applyDamage, applyHeal, deathSave, removeCondition, compareInit,
+    normalize, isOut, applyDamage, applyHeal, deathSave, removeCondition, addConditions, cannotAct, compareInit,
     keepingActive, sort, insertByInit, remove, step, tickTimers, nextNames, playerView,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

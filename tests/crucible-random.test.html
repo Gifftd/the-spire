@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>crucible-random tests</title>
+<style>
+  body { font-family: monospace; background: #0e1418; color: #dde7e9; padding: 1rem; }
+  .pass { color: #6dd58c; } .fail { color: #d97a7a; }
+  pre { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>crucible-random tests</h1>
+<button onclick="runAll()">Run tests</button>
+<pre id="out"></pre>
+<script src="../crucible-spatial.js"></script>
+<script src="../crucible-random.js"></script>
+<script>
+const TESTS = [];
+function test(name, fn) { TESTS.push({ name, fn }); }
+function assert(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
+function assertEq(a, b, m) { a = JSON.stringify(a); b = JSON.stringify(b); if (a !== b) throw new Error((m || 'mismatch') + ': ' + a + ' vs ' + b); }
+function runAll() {
+  let p = 0, f = 0; const lines = [];
+  for (const t of TESTS) {
+    try { t.fn(); p++; lines.push('<span class="pass">✓ ' + t.name + '</span>'); }
+    catch (e) { f++; lines.push('<span class="fail">✗ ' + t.name + ' — ' + e.message + '</span>'); }
+  }
+  document.getElementById('out').innerHTML = lines.join('\n') + '\n\n' + p + ' passed, ' + f + ' failed';
+}
+function rngOf(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+const themes = CrucibleRandom.THEMES.map(t => t.id);
+const wall = c => !!c && c.type === 'wall';
+
+test('battlefields: right shape, whole-number heights, same seed same map', () => {
+  for (const id of themes) for (let seed = 1; seed <= 6; seed++) {
+    const m = CrucibleRandom.battlefield(id, rngOf(seed));
+    assertEq([m.terrain.length, m.elevation.length], [m.height, m.height], id);
+    assert(m.terrain.every(r => r.length === m.width) && m.elevation.every(r => r.length === m.width && r.every(v => Number.isInteger(v) && Math.abs(v) <= 20)), id + ' ' + seed);
+    assertEq(CrucibleRandom.battlefield(id, rngOf(seed)), m, id);
+  }
+});
+test('battlefields: every open cell can be reached from every other', () => {
+  for (const id of themes) for (let seed = 1; seed <= 6; seed++) {
+    const m = CrucibleRandom.battlefield(id, rngOf(seed)), open = [];
+    m.terrain.forEach((r, y) => r.forEach((c, x) => { if (!wall(c)) open.push([x, y]); }));
+    assert(open.length >= m.width * m.height * 0.45, id + ' has too little room');
+    const seen = new Set([open[0].join()]), todo = [open[0]];
+    while (todo.length) {
+      const [x, y] = todo.pop();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const k = (x + dx) + ',' + (y + dy);
+        if (m.terrain[y + dy] && m.terrain[y + dy][x + dx] !== undefined && !wall(m.terrain[y + dy][x + dx]) && !seen.has(k)) { seen.add(k); todo.push([x + dx, y + dy]); }
+      }
+    }
+    assertEq(seen.size, open.length, id + ' seed ' + seed + ' is cut in two');
+  }
+});
+test('battlefields: caverns have a ceiling above their highest ground', () => {
+  for (let seed = 1; seed <= 8; seed++) {
+    const m = CrucibleRandom.battlefield('underdark', rngOf(seed));
+    assert(m.ceiling >= 5 + Math.max(...m.elevation.map(r => Math.max(...r))));
+  }
+});
+const beasts = [];
+for (let i = 0; i < 40; i++) beasts.push({ name: 'B' + i, cr: [0.25, 0.5, 1, 2, 3, 5][i % 6], type: i % 2 ? 'Beast' : 'Undead', terrain: [i % 3 ? 'forest' : 'swamp'], isMinion: i % 10 === 9, speed: { walk: 30 } });
+beasts.push({ name: 'Whale', cr: 1, type: 'Beast', terrain: ['forest'], speed: { walk: 0, swim: 60 } }, { name: 'Boss', cr: 5, type: 'Beast', terrain: ['forest'], isSolo: true }, { name: 'Dragon', cr: 20, type: 'Beast', terrain: ['forest'] });
+const ask = (seed, more) => CrucibleRandom.encounter({ bestiary: beasts, theme: 'forest', target: 6, tolerance: 0.1, capCr: 8, maxCount: 12, minionsPerStd: () => 5, rng: rngOf(seed), ...more });
+test('encounters: on budget, under the cap, not too many, all at home and of a kind', () => {
+  for (let seed = 1; seed <= 60; seed++) {
+    const e = ask(seed), n = e.picks.reduce((a, p) => a + p.count, 0);
+    assert(e.totalCr >= 4.8 && e.totalCr <= 6.6, 'total ' + e.totalCr);
+    assert(n <= 12 && e.picks.length <= 3, n + ' bodies');
+    assert(e.picks.every(p => p.monster.cr <= 8 && !['Whale', 'Boss', 'Dragon'].includes(p.monster.name) && p.monster.terrain.includes('forest')));
+    assertEq(new Set(e.picks.map(p => p.monster.type)).size, 1);
+    assertEq(new Set(e.picks.map(p => p.monster.name)).size, e.picks.length, 'no kind twice');
+  }
+});
+test('encounters: respects the usable filter, and says so when nothing fits', () => {
+  assertEq(ask(1, { usable: () => false }), null);
+  assert(ask(2, { usable: m => m.cr === 1 }).picks.every(p => p.monster.cr === 1));
+});
+</script>
+</body>
+</html>

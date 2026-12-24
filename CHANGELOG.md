@@ -9,6 +9,55 @@ Dates are YYYY-MM-DD.
 
 ## [Unreleased] — 2026-12-24
 
+### Conditions audit, legendary actions, random fights
+
+Pages only — no worker change.
+
+**What the audit found and fixed (Crucible)**
+- A condition from a failed save ended before the victim's turn was checked, so
+  nobody ever lost a turn to being stunned or paralyzed. Effects now last as
+  long as the stat block says: to the start or end of someone's next turn, for
+  a number of rounds, or until a repeated save succeeds.
+- Conditions were read from anywhere in the text, so "one creature that is
+  Grappled" grappled people. Only what the effect imposes counts, including
+  several at once, size limits, and charges that need a run-up.
+- Monster hits that simply impose a condition ("the target has the Prone
+  condition") no longer ask for a save. Grapples had no grappler recorded and
+  ended at once; now they hold, use their own escape DC, take "restrained while
+  grappled" with them, and end if the grappler is helpless or out of reach.
+- Condition immunities were ignored. "Immune to Poisoned" was read as immune to
+  poison damage.
+- Added: automatic criticals beside the paralyzed and unconscious, petrified,
+  invisible, disadvantage when grappled and attacking someone else, the
+  frightened not approaching what they fear, the charmed not attacking their
+  charmer, no opportunity attacks from the helpless, sleepers waking when hurt,
+  and healed characters getting up from the floor.
+- Monster bonus actions that call for a save (gazes, bursts) are used.
+- Attacks with a single long range ("range 120 ft.") are no longer limited to
+  two uses like thrown weapons. 60 monsters.
+- Cornered or badly hurt characters no longer dodge every turn forever.
+- Character save actions can set a condition and how long it lasts. New quick
+  add: Hold Person.
+
+**Legendary actions (Crucible).** Used after other creatures' turns, with
+costs, once-a-round limits and moves, picking the option worth most. Legendary
+Resistance is spent on failed saves that matter. Spells, teleports and Detect
+are skipped. Of 66 monsters with legendary actions, 65 have at least one the
+simulator can use.
+
+**Random fight (Crucible).** One button: monsters that share a home and a type,
+sized to the party by the FM budget, on a random battlefield for that terrain
+(eleven kinds), with a random setup. Pick difficulty and terrain or leave them
+open. Undo brings the previous fight back. Rules in `crucible-random.js`.
+
+**War Table.** Conditions from a monster's turn end by themselves when the stat
+block says when. "Save ends" ones show the save on that creature's turn, with a
+roll button for monsters. The panel says when a condition costs a creature its
+turn. Effects with two conditions apply both. Unconscious adds Prone, and
+petrified creatures resist all damage.
+
+- Not modelled: exhaustion levels, concentration, villain and lair actions.
+
 ### Crucible: fights in three dimensions
 
 Pages only — no worker change.
