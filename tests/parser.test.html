@@ -238,6 +238,29 @@ test('parseRegeneration: troll regen + acid/fire suppression', () => {
   const r = CrucibleParser.parseRegeneration(traits);
   assertEq(r, { amount: 10, suppressedBy: ['acid', 'fire'], minHpToRegen: 1 });
 });
+// Invented creatures, using the wordings found in real stat blocks.
+const regen = body => CrucibleParser.parseRegeneration([{ name: 'Regeneration', body }]);
+test('parseRegeneration: "if it takes X damage" wording', () => {
+  assertEq(regen('The brute regains 15 Hit Points at the start of each of its turns. If the brute takes Acid or Fire damage, this trait doesn\u2019t function on the brute\u2019s next turn.'),
+    { amount: 15, suppressedBy: ['acid', 'fire'], minHpToRegen: 1 });
+});
+test('parseRegeneration: damage that only weakens it', () => {
+  assertEq(regen('The spirit regains 20 hit points at the start of their turn. If they take Fire damage, they only regain 10 hit points at the start of their next turn.'),
+    { amount: 20, suppressedBy: ['fire'], minHpToRegen: 1, reducedTo: 10 });
+  assertEq(regen('The brute regains 10 hit points at the start of its turn. If the brute takes cold or fire damage, it regains only 5 hit points at the start of its next turn; if it takes both cold and fire damage, this trait doesn\u2019t function.'),
+    { amount: 10, suppressedBy: ['cold', 'fire'], minHpToRegen: 1, reducedTo: 5, stoppedByAll: true });
+});
+test('parseRegeneration: untyped damage does not suppress', () => {
+  assertEq(regen('The idol regains 10 hit points at the start of its turn. If the idol takes damage from its Brittle trait, its regeneration doesn\u2019t function.').suppressedBy, []);
+});
+test('parseAllMonsterActions: refreshes a stale saved regeneration, keeps a DM edit', () => {
+  const run = regeneration => { const m = { regeneration, traits: [{ name: 'Regeneration', body: 'It regains 10 hit points at the start of its turn. If it takes fire damage, this trait does not function.' }] };
+    CrucibleParser.parseAllMonsterActions(m); return m.regeneration; };
+  assertEq(run({ amount: 10, suppressedBy: [], minHpToRegen: 1 }).suppressedBy, ['fire']);
+  assertEq(run({ amount: 10, suppressedBy: [], minHpToRegen: 1, manual: true }).suppressedBy, []);
+  assertEq(run({ amount: 25, suppressedBy: [], minHpToRegen: 1 }).amount, 25);
+  assertEq(run({ amount: 10, suppressedBy: ['cold'], minHpToRegen: 1 }).suppressedBy, ['cold']);
+});
 test('parseRegeneration: amount only, no suppression', () => {
   const traits = [{ name:'Regeneration', body:'The creature regains 5 hit points each turn.' }];
   const r = CrucibleParser.parseRegeneration(traits);

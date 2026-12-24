@@ -9,6 +9,21 @@ Dates are YYYY-MM-DD.
 
 ## [Unreleased] — 2026-12-23
 
+### Crucible: regeneration stops when it should
+
+Pages only — no worker change. Simulated trolls healed through fire.
+
+- The parser now reads "if it takes acid or fire damage" (it only knew
+  "hasn't taken"). Fixes 9 monsters, including the Troll and Revenant.
+- Suppression applied one turn late for every regenerating monster. Damage
+  taken since its last turn now affects the turn it is about to take.
+- Regeneration that is only weakened is modelled: Lake Troll (5 after cold or
+  fire, none after both) and Principle of Growth (10 after fire).
+- Crucible edits saved earlier pick up the corrected reading, unless the DM
+  changed the regeneration themselves.
+- The War Table's turn panel shows the reduced amount too.
+- Not modelled: trolls getting back up from 0 HP.
+
 ### Players take part from their phones; TV view
 
 **Deploy `cloudflare-worker.js` before publishing the pages.** With the old

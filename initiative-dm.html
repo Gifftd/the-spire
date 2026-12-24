@@ -929,8 +929,8 @@ button.sync-status { background: none; border: none; cursor: pointer; }
 <script src="spire-api.js?v=3"></script>
 <script src="spire-ui.js?v=2"></script>
 <script src="initiative-core.js?v=3"></script>
-<script src="crucible-parser.js?v=2"></script>
-<script src="initiative-turns.js?v=1"></script>
+<script src="crucible-parser.js?v=3"></script>
+<script src="initiative-turns.js?v=2"></script>
 <script src="bestiary-merge.js?v=2"></script>
 <script src="encounter-schema.js?v=2"></script>
 <script>
@@ -3288,7 +3288,8 @@ function applyText() {
 function applyRegen(c) {
   const regen = kitOf(c).regeneration;
   pushUndo(`${c.name} regenerates`);
-  const got = Core.applyHeal(c, regen.amount);
+  // If it should have stopped and the DM heals anyway, give the full amount.
+  const got = Core.applyHeal(c, T.regenNow(regen, T.resources(c).took).amount || regen.amount);
   T.resources(c).regenDone = state.round;
   logEvent(`${c.name} regenerates ${got} HP`);
   commit();
@@ -3467,9 +3468,9 @@ function panelHTML(c) {
   if (kit) {
     const regen = kit.regeneration;
     if (active && regen && c.hp < c.maxHp && res.regenDone !== state.round) {
-      const stop = regen.suppressedBy.filter(t => res.took.includes(t));
-      html += `<div class="tp-row"><span class="${stop.length ? 'tp-warn' : ''}">Regeneration ${regen.amount}${stop.length ? ` — took ${stop.join(' and ')} damage, so it should not work this turn` : ''}</span>
-        <button type="button" class="btn btn-green btn-sm" data-p="regen">Heal ${regen.amount}</button></div>`;
+      const now = T.regenNow(regen, res.took), why = now.by.length ? ` — took ${now.by.join(' and ')} damage, so ${now.amount ? `only ${now.amount} this turn` : 'it should not work this turn'}` : '';
+      html += `<div class="tp-row"><span class="${why ? 'tp-warn' : ''}">Regeneration ${regen.amount}${why}</span>
+        <button type="button" class="btn btn-green btn-sm" data-p="regen">Heal ${now.amount || regen.amount}</button></div>`;
     }
     const multi = active && (kit.groups.find(g => g.key === 'action')?.items || []).find(i => i.kind === 'multi');
     if (multi && Object.keys(res.did).length) {

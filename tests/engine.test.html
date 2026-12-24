@@ -239,14 +239,24 @@ test('turnStart: regen ticks when no suppression damage received last turn', () 
   assertEq(c.hp, 20);
   assertTrue(ev.some(e => e.type === 'regen'), 'expected regen event');
 });
-test('turnStart: regen suppressed when fire received last turn', () => {
+test('turnStart: regen suppressed by fire received since its last turn', () => {
   const c = { downed:false, dead:false, hp:10, maxHp:30,
               conditions:new Map(),
               regeneration:{ amount:10, suppressedBy:['acid','fire'], minHpToRegen:1 },
-              damageTypesReceivedThisTurn:new Set(),
-              damageTypesReceivedLastTurn:new Set(['fire']) };
+              damageTypesReceivedThisTurn:new Set(['fire']),
+              damageTypesReceivedLastTurn:new Set() };
   Crucible.turnStart(c, 2, Crucible.makeRng(1), []);
   assertEq(c.hp, 10);
+  // …and for that one turn only.
+  Crucible.turnStart(c, 3, Crucible.makeRng(1), []);
+  assertEq(c.hp, 20);
+});
+test('regenAmount: stopped, weakened, or stopped only by every type', () => {
+  const amt = (r, ...took) => Crucible.regenAmount(r, new Set(took));
+  assertEq(amt({ amount:10, suppressedBy:['Fire'] }, 'fire'), 0);
+  assertEq(amt({ amount:20, suppressedBy:['fire'], reducedTo:10 }, 'fire'), 10);
+  const both = { amount:10, suppressedBy:['cold','fire'], reducedTo:5, stoppedByAll:true };
+  assertEq([amt(both), amt(both, 'cold'), amt(both, 'cold', 'fire')], [10, 5, 0]);
 });
 test('turnStart: regen tracks damage rotation last←this, then clears this', () => {
   const c = { downed:false, dead:false, hp:5, maxHp:30,

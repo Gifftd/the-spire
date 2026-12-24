@@ -160,13 +160,8 @@
     });
     const resist = list(m.traits).map(t => t.name.match(/^legendary\s+resistance\s*\(\s*(\d+)/i)).find(Boolean);
 
-    // The parser reads "if it take(n) X damage" but not "takes".
     const regen = m.regeneration && m.regeneration.amount ? m.regeneration : null;
-    if (regen && !(regen.suppressedBy || []).length) {
-      const t = list(m.traits).find(x => /^regeneration/i.test(x.name));
-      const s = t && String(t.body).match(/\btakes\s+([\w,\s]+?)\s+damage\b/i);
-      regen.suppressedBy = s ? DAMAGE_TYPES.filter(x => new RegExp('\\b' + x + '\\b', 'i').test(s[1])) : [];
-    }
+    if (regen) regen.suppressedBy = (regen.suppressedBy || []).map(t => String(t).toLowerCase());
 
     return {
       groups: [
@@ -220,6 +215,13 @@
       if (back) { delete r.recharge[key]; delete r.used[key]; }
       return { key, roll, back };
     });
+  }
+  // What regeneration should give, from the damage types taken since the last
+  // turn. → { amount, by:[types that weakened or stopped it] }
+  function regenNow(regen, took) {
+    const by = regen.suppressedBy.filter(t => took.includes(t));
+    const stopped = by.length && (regen.reducedTo == null || (regen.stoppedByAll && by.length === regen.suppressedBy.length));
+    return { amount: stopped ? 0 : by.length ? regen.reducedTo : regen.amount, by };
   }
   function endTurn(c) { if (c.res) c.res.took = []; }
 
@@ -343,7 +345,7 @@
     return hits.length ? { amount: +m[1], type: hits[0], ambiguous: hits.length > 1 } : null;
   }
 
-  const api = { DAMAGE_TYPES, ABILITIES, buildKit, limitOf, resources, usesLeft, spend, restore,
+  const api = { DAMAGE_TYPES, ABILITIES, buildKit, limitOf, resources, usesLeft, spend, restore, regenNow,
     startTurn, endTurn, rollDice, rollD20, rollParts, togglePart, attackMode, attackResult, saveMode, saveBonus,
     defence, resolveDamage, immuneTo, parseAmount };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

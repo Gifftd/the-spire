@@ -63,6 +63,9 @@ eq(get('legendary', 'Pounce').plan, [{ names: ['Bite'], count: 1 }], 'legendary 
 eq(get('legendary', 'Wing Beat').cost, 2, 'legendary action cost');
 eq([get('villain', '1. Doom').limit.max], [1], 'villain actions are once per fight');
 eq([kit.regeneration.amount, kit.regeneration.suppressedBy], [10, ['acid', 'fire']], 'regeneration');
+eq([T.regenNow(kit.regeneration, ['cold']).amount, T.regenNow(kit.regeneration, ['fire']).amount], [10, 0], 'fire stops it, cold does not');
+const weak = { amount: 10, suppressedBy: ['cold', 'fire'], reducedTo: 5, stoppedByAll: true };
+eq([T.regenNow(weak, ['fire']).amount, T.regenNow(weak, ['fire', 'cold']).amount], [5, 0], 'one type weakens it, both stop it');
 eq(T.buildKit(null).groups, [], 'no stat block: empty kit');
 
 const one = body => T.buildKit({ actions: [{ name: 'A', body }] }).groups[0].items[0];

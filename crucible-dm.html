@@ -222,10 +222,10 @@
 
 <!-- ?v=N cache-busters: bump whenever the module changes (GitHub Pages CDN caches hard). -->
 <script src="bestiary-merge.js?v=2"></script>
-<script src="crucible-parser.js?v=2"></script>
+<script src="crucible-parser.js?v=3"></script>
 <script src="pc-features.js?v=1"></script>
 <script src="crucible-spatial.js?v=3"></script>
-<script src="crucible-engine.js?v=3"></script>
+<script src="crucible-engine.js?v=4"></script>
 <script src="crucible-viewer.js?v=3"></script>
 <script>
 // ─────────── DM auth gate ───────────
@@ -2458,6 +2458,7 @@ function openOverridePanel(pickId) {
             <label>Suppressed by (comma-separated)
               <input type="text" value="${(m.regeneration.suppressedBy||[]).join(', ')}" class="pc-input"
                 oninput="overrideRegen('${pickId}', 'suppressedBy', this.value.split(',').map(s=>s.trim()).filter(Boolean))"></label>
+            ${m.regeneration.reducedTo != null ? `<span style="color:var(--c-ink-faint)">Those types reduce it to ${m.regeneration.reducedTo}${m.regeneration.stoppedByAll ? '; all of them together stop it' : ''}.</span>` : ''}
           </div>` : ''}
       </div>
       <div style="padding:0.5rem 1rem; border-top:1px solid var(--c-border); display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
@@ -2760,6 +2761,7 @@ function overrideRegen(pickId, field, value) {
   const pick = picks.find(p => p.pickId === pickId); if (!pick) return;
   pick.monster.regeneration = pick.monster.regeneration || {};
   pick.monster.regeneration[field] = value;
+  pick.monster.regeneration.manual = true;   // keep it when stat blocks are re-read
 }
 
 async function saveOverride(pickId) {

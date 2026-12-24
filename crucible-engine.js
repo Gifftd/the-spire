@@ -864,16 +864,26 @@
     }
   }
 
+  // HP regained this turn, given the damage types taken since the last one.
+  // Most regeneration stops outright; `reducedTo` ones only weaken, and
+  // `stoppedByAll` ones stop when every listed type was taken.
+  function regenAmount(regen, tookTypes) {
+    const types = (regen.suppressedBy || []).map(t => String(t).toLowerCase());
+    const hit = types.filter(t => tookTypes.has(t));
+    if (!hit.length) return regen.amount;
+    if (regen.reducedTo == null) return 0;
+    return regen.stoppedByAll && hit.length === types.length ? 0 : regen.reducedTo;
+  }
+
   // Apply regeneration: returns true if regen ticked.
   function applyRegen(c, currentRound, events) {
     if (!c.regeneration) return false;
     if (c.dead || c.downed) return false;
     if (c.hp < c.regeneration.minHpToRegen) return false;
-    const suppressed = (c.regeneration.suppressedBy || []).some(t =>
-      c.damageTypesReceivedLastTurn.has(t));
-    if (suppressed) return false;
+    const amount = regenAmount(c.regeneration, c.damageTypesReceivedLastTurn);
+    if (!amount) return false;
     const before = c.hp;
-    c.hp = Math.min(c.maxHp, c.hp + c.regeneration.amount);
+    c.hp = Math.min(c.maxHp, c.hp + amount);
     if (c.hp > before) {
       events.push({ round: currentRound, type:'regen', actor: c.name,
                     amount: c.hp - before, hpAfter: c.hp });
@@ -900,9 +910,10 @@
     // action list separately via rollRecharge — we don't do it here so
     // turnStart stays usable for combatants without a known action list
     // in unit tests. The full runTrial does both.
-    applyRegen(c, currentRound, events);
+    // Rotate first: what it took since its last turn decides THIS turn's regen.
     c.damageTypesReceivedLastTurn = c.damageTypesReceivedThisTurn;
     c.damageTypesReceivedThisTurn = new Set();
+    applyRegen(c, currentRound, events);
     return false;
   }
 
@@ -2921,7 +2932,7 @@
     mod, pb, saveBonus, toHit, saveDc, pcDamageMod,
     attackAdvantageState, saveAdvantageState, autoFailsSave, effectiveSpeed,
     buildCombatants, rollInitiative, initOrder,
-    tickConditions, rollRecharge, applyRegen, turnStart,
+    tickConditions, rollRecharge, regenAmount, applyRegen, turnStart,
     pickEnemyTarget, isAvailable, consumeUse, healTriage,
     aliveEnemies, aliveAllies,
     damageMultiplier, resolveAttackMonster, resolveAttackPc,
