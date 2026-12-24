@@ -21,6 +21,7 @@
 <pre id="out"></pre>
 <div id="host"></div>
 <script src="../crucible-spatial.js"></script>
+<script src="../crucible-viewer3d.js"></script>
 <script src="../crucible-viewer.js"></script>
 <script>
 const TESTS = [];
@@ -125,7 +126,7 @@ test('mount: renders viewer with controls, cursor starts at 0', () => {
   const host = document.getElementById('host');
   host.innerHTML = '';
   const trial = syntheticTrial();
-  const v = CrucibleViewer.mount(host, trial);
+  const v = CrucibleViewer.mount(host, trial, { view: 'map' });
   assertEq(v.cursor, 0);
   assert(host.querySelector('.viewer-controls'), 'controls rendered');
   assert(host.querySelector('svg.tactical-board'), 'board rendered');
@@ -135,7 +136,7 @@ test('mount + stepForward: advances cursor and re-renders', () => {
   const host = document.getElementById('host');
   host.innerHTML = '';
   const trial = syntheticTrial();
-  const v = CrucibleViewer.mount(host, trial);
+  const v = CrucibleViewer.mount(host, trial, { view: 'map' });
   v.stepForward();
   assertEq(v.cursor, 1);
   const pcToken = host.querySelector('[data-id="pc:1"]');
@@ -146,7 +147,7 @@ test('mount + stepBack from cursor=2 returns to cursor=1', () => {
   const host = document.getElementById('host');
   host.innerHTML = '';
   const trial = syntheticTrial();
-  const v = CrucibleViewer.mount(host, trial);
+  const v = CrucibleViewer.mount(host, trial, { view: 'map' });
   v.stepForward(); v.stepForward();
   assertEq(v.cursor, 2);
   v.stepBack();
@@ -237,7 +238,7 @@ test('mount: replays a stream containing every new v3.3 event type without throw
   };
   const host = document.getElementById('host');
   host.innerHTML = '';
-  const v = CrucibleViewer.mount(host, trial);
+  const v = CrucibleViewer.mount(host, trial, { view: 'map' });
   // Step through every event; formatEvent + applyEvent must not throw.
   for (let i = 0; i < trial.events.length; i++) v.stepForward();
   assertEq(v.cursor, trial.events.length - 1, 'stepped to the final event');
@@ -284,6 +285,53 @@ test('renderSVG: prone glyph (▼) shows then clears on stand-up', () => {
   assert(!g, 'no glyph strip after stand-up clears prone');
   const mon = state.combatants.find(c => c.id === 'mon:0');
   assert(!mon.conditions.has('prone'), 'prone cleared from state');
+});
+
+// ═══════════════════ 3D ═══════════════════
+test('heights follow moves, pushes and falls', () => {
+  const state = CrucibleViewer.initialState(syntheticTrial().events[0]);
+  const c = state.combatants.find(x => x.id === 'mon:0');
+  CrucibleViewer.applyEvent(state, { type: 'move', who: 'mon:0', from: { x: 8, y: 8 }, to: { x: 8, y: 7, z: 4 }, path: [] });
+  assertEq(c.z, 4);
+  CrucibleViewer.applyEvent(state, { type: 'fall', who: 'mon:0', from: { x: 8, y: 7, z: 4 }, to: { x: 8, y: 7, z: 0 }, cells: 4, amount: 7 });
+  assertEq([c.z, c.conditions.has('prone')], [0, true]);
+});
+test('area damage shows on the HP bars, and terrain damage counts once', () => {
+  const state = CrucibleViewer.initialState(syntheticTrial().events[0]);
+  const c = state.combatants.find(x => x.id === 'pc:1'), hp = c.hp;
+  CrucibleViewer.applyEvent(state, { type: 'save', actor: 'X', target: c.name, damageDealt: 5 });
+  assertEq(c.hp, hp - 5);
+  CrucibleViewer.applyEvent(state, { type: 'terrain-damage', who: c.id, amount: 3 });
+  CrucibleViewer.applyEvent(state, { type: 'damage', target: c.name, amount: 3 });
+  assertEq(c.hp, hp - 8);
+});
+test('flat map shades raised ground and labels it in feet', () => {
+  const trial = syntheticTrial(), host = document.getElementById('host');
+  trial.events[0].map = { ...trial.events[0].map, elevation: Array.from({ length: trial.events[0].map.height }, (_, y) => Array(trial.events[0].map.width).fill(y === 0 ? 2 : 0)) };
+  CrucibleViewer.renderSVG(host, CrucibleViewer.initialState(trial.events[0]));
+  assertEq(host.querySelector('.terrain-level text').textContent, '10');
+});
+test('3D board: draws every kind of event without errors, then lets go', () => {
+  if (!CrucibleViewer3D.supported()) return;
+  const kept = localStorage.getItem('crucible-view');
+  const host = document.getElementById('host'), trial = syntheticTrial(), pc = trial.events[0].placements[0], mon = trial.events[0].placements.find(p => p.side === 'monster');
+  const aoe = (shape, more) => ({ type: 'aoe', round: 1, source: mon.id, action: 'Test', shape, size: 3, center: { x: 4, y: 4, z: 2 }, cellsCovered: [{ x: 4, y: 4 }], targets: [{ id: pc.id, name: pc.name, dmg: 4 }], ...more });
+  trial.events = [trial.events[0],
+    { type: 'move', round: 1, who: mon.id, name: mon.name, from: { x: 8, y: 8 }, to: { x: 8, y: 6, z: 2 }, path: [{ x: 8, y: 7, z: 1 }, { x: 8, y: 6, z: 2 }] },
+    { type: 'attack', round: 1, actor: mon.name, target: pc.name, action: 'A', hit: true, damageDealt: 3 },
+    aoe('sphere'), aoe('cube'), aoe('cylinder', { height: 4 }), aoe('emanation', { from: { x: 8, y: 6, z: 2, sizeCells: 1 } }),
+    aoe('cone', { from: { x: 8, y: 6, z: 2, sizeCells: 1 }, direction: { dx: -1, dy: 0, dz: -1 } }), aoe('line', { direction: { dx: 1, dy: 1 }, width: 2 }),
+    { type: 'fall', round: 1, who: mon.id, name: mon.name, from: { x: 8, y: 6, z: 2 }, to: { x: 8, y: 6, z: 0 }, cells: 2, amount: 3 }];
+  const inst = CrucibleViewer.mount(host, trial, { view: '3d' });
+  assert(host.querySelector('canvas.board3d-gl'), '3D is the default view');
+  for (let i = 1; i < trial.events.length; i++) { inst.stepForward(); assertEq(inst.cursor, i); }
+  host.querySelector('.vt-map').click();
+  assert(host.querySelector('svg.tactical-board') && !host.querySelector('canvas'), 'switches to the flat map');
+  host.querySelector('.vt-3d').click();
+  assert(host.querySelector('canvas.board3d-gl'), 'and back');
+  inst.destroy();
+  if (kept) localStorage.setItem('crucible-view', kept); else localStorage.removeItem('crucible-view');
+  assert(!host.querySelector('canvas'), 'canvas removed');
 });
 </script>
 </body>

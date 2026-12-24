@@ -131,7 +131,10 @@
     .terrain-paint h3 { font-family: var(--font-display); color: var(--c-teal-bright); margin: 0;
                         font-size: 0.85rem; letter-spacing: 0.06em; }
     .terrain-paint-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
-    .terrain-paint-row label { color: var(--c-ink-faint); font-size: 0.8rem; }
+    .terrain-paint-row label { color: var(--c-ink-faint); font-size: 0.8rem;
+                               display: inline-flex; align-items: center; gap: 0.35rem; }
+    .terrain-paint-row select { width: auto; }
+    .terrain-paint-brushes { flex-wrap: wrap; }
     .terrain-paint-brushes { display: flex; gap: 0.25rem; }
     .terrain-paint-brushes button { padding: 4px 10px; font-size: 0.78rem;
                                     background: var(--c-surface-2); color: var(--c-ink);
@@ -155,9 +158,28 @@
     .terrain-paint-grid .terrain-damaging text { fill: #ffdd99; font-family: var(--font-display);
                                                   font-size: 0.55rem; pointer-events: none; }
 
-    .viewer-flex { display: flex; gap: 1rem; align-items: flex-start; }
-    .viewer-left { flex: 0 0 auto; }
-    .viewer-log  { flex: 1; min-width: 0; max-height: 400px; overflow-y: auto;
+    .viewer-flex { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
+    .viewer-left { flex: 3 1 460px; min-width: 0; }
+    .viewer-board { overflow: auto; }
+    .viewer-board.is-3d { overflow: hidden; height: min(58vh, 560px); min-height: 300px; }
+    .viewer-tools { display: flex; gap: 0.35rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.4rem; }
+    .viewer-tools[hidden], .viewer-cam[hidden], .viewer-hint[hidden] { display: none; }
+    .viewer-cam { display: inline-flex; gap: 0.25rem; margin-left: auto; }
+    .viewer-hint { color: var(--c-ink-faint); font-size: 0.75rem; margin-top: 0.25rem; }
+    #result-viewer-host:fullscreen { background: var(--c-bg); padding: 1rem; overflow: auto; }
+    #result-viewer-host:fullscreen .viewer-board.is-3d { height: calc(100vh - 11rem); }
+    #result-viewer-host:fullscreen .viewer-log { max-height: calc(100vh - 6rem); }
+    .board3d { position: relative; width: 100%; height: 100%; border: 1px solid var(--c-border);
+               border-radius: 4px; overflow: hidden; }
+    .board3d-gl { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+    .board3d-gl:active { cursor: grabbing; }
+    .board3d-gl:focus-visible { outline: 2px solid var(--c-teal); outline-offset: -2px; }
+    .board3d-ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .tactical-board .terrain-level text, .terrain-paint-grid .terrain-level text { fill: #e9dcb8; opacity: 0.75;
+               font-family: var(--font-body); font-size: 7px; pointer-events: none; }
+    .tactical-board .token .token-height { fill: #ffdd99; font-size: 0.5rem; text-anchor: middle; }
+    #battlefield-3d .board3d { height: 280px; }
+    .viewer-log  { flex: 1 1 220px; min-width: 0; max-height: 400px; overflow-y: auto;
                    padding: 0.5rem; background: var(--c-bg); border: 1px solid var(--c-border);
                    font-size: 0.8rem; }
     .viewer-log .log-line { cursor: pointer; padding: 2px 0; }
@@ -174,14 +196,14 @@
     .viewer-legend-item { display: inline-flex; align-items: center; gap: 0.3rem; }
     .viewer-legend-swatch { display: inline-block; width: 12px; height: 12px;
                             border-radius: 50%; border: 1px solid var(--c-border); }
-    @media (max-width: 1200px) { .viewer-flex { flex-direction: column; } }
+
   </style>
 </head>
 <body>
 <script src="auth.js?v=3"></script>
 <script src="spire-api.js?v=3"></script>
 <script src="spire-ui.js?v=2"></script>
-<script src="encounter-schema.js?v=2"></script>
+<script src="encounter-schema.js?v=3"></script>
 
 <header class="topbar">
   <h1 class="topbar-title topbar-title--brass">⚔ The Crucible</h1>
@@ -206,6 +228,7 @@
   <section class="pane" id="pane-encounter">
     <h2 class="section-heading">ENCOUNTER</h2>
     <div id="battlefield-panel"></div>
+    <div id="battlefield-3d" hidden></div>
     <div id="encounter-list" class="empty-state">No monsters yet. (Pane B under construction.)</div>
     <button class="btn" id="btn-add-monster" style="margin-top:0.5rem">+ Add from Bestiary</button>
     <button class="btn btn--ghost" id="btn-reparse-customs" style="margin-top:0.5rem"
@@ -222,11 +245,12 @@
 
 <!-- ?v=N cache-busters: bump whenever the module changes (GitHub Pages CDN caches hard). -->
 <script src="bestiary-merge.js?v=2"></script>
-<script src="crucible-parser.js?v=3"></script>
+<script src="crucible-parser.js?v=4"></script>
 <script src="pc-features.js?v=1"></script>
-<script src="crucible-spatial.js?v=3"></script>
-<script src="crucible-engine.js?v=4"></script>
-<script src="crucible-viewer.js?v=3"></script>
+<script src="crucible-spatial.js?v=4"></script>
+<script src="crucible-engine.js?v=5"></script>
+<script src="crucible-viewer3d.js?v=1"></script>
+<script src="crucible-viewer.js?v=4"></script>
 <script>
 // ─────────── DM auth gate ───────────
 Auth.requireRole('dm', { redirect: 'home.html?notice=dm-only' });
@@ -527,7 +551,7 @@ function renderActionEditor(pm, act) {
         oninput="updateAction('${pm.id}','${act.id}','aoeTargets', parseInt(this.value)||0)" class="pc-input"></label>
       <label>Shape
         <select onchange="updateAction('${pm.id}','${act.id}','shape', this.value === 'single' ? null : this.value)">
-          ${['single','sphere','cube','cone','line'].map(sh => `<option value="${sh}" ${shapeVal===sh?'selected':''}>${sh}</option>`).join('')}
+          ${['single','sphere','cube','cone','line','cylinder','emanation'].map(sh => `<option value="${sh}" ${shapeVal===sh?'selected':''}>${sh}</option>`).join('')}
         </select></label>
       <label>Size (cells) <input type="number" min="1" max="30" value="${act.size||0}"
         oninput="updateAction('${pm.id}','${act.id}','size', parseInt(this.value)||0)" class="pc-input" style="width:4rem"></label>`;
@@ -1250,6 +1274,11 @@ function sheetUpdateSpeed(pmId, feet) {
   refreshSheetDerived(pmId);
 }
 
+function sheetUpdateSize(pmId, size) {
+  updatePC(pmId, 'combat.size', size);
+  renderBattlefieldPanel();          // its starting token changes size too
+}
+
 function refreshSheetDerived(pmId) {
   if (!sheetIsOpen()) return;
   const pm = party.find(p => p.id === pmId); if (!pm) return;
@@ -1360,6 +1389,17 @@ function renderSheetBody(pm) {
           <label class="sheet-field">Reach (cells)<input type="number" min="1" max="4" value="${pm.combat.reach}"
             oninput="sheetUpdate('${pm.id}','combat.reach', parseInt(this.value)||1)"></label>
         </div>
+        <div class="sheet-row3">
+          <label class="sheet-field">Size<select onchange="sheetUpdateSize('${pm.id}', this.value)">
+            ${['tiny','small','medium','large','huge','gargantuan'].map(z => `<option value="${z}" ${(pm.combat.size||'medium')===z?'selected':''}>${z[0].toUpperCase() + z.slice(1)}</option>`).join('')}
+          </select></label>
+          <label class="sheet-field">Fly (ft)<input type="number" min="0" step="5" value="${(pm.combat.flySpeed||0)*5}"
+            oninput="sheetUpdate('${pm.id}','combat.flySpeed', Math.max(0, Math.round((Number(this.value)||0)/5)))"></label>
+          <label class="sheet-field">Climb (ft)<input type="number" min="0" step="5" value="${(pm.combat.climbSpeed||0)*5}"
+            oninput="sheetUpdate('${pm.id}','combat.climbSpeed', Math.max(0, Math.round((Number(this.value)||0)/5)))"></label>
+        </div>
+        <label class="sheet-note" title="Keeps flying when knocked prone, held or stunned"><input type="checkbox" ${pm.combat.hover?'checked':''}
+          onchange="sheetUpdate('${pm.id}','combat.hover', this.checked)"> Can hover</label>
         <div class="sheet-note" id="sheet-speed-note">${speedCells} cell${speedCells===1?'':'s'} = ${speedCells*5} ft/round</div>
       </div>
 
@@ -1501,6 +1541,8 @@ document.getElementById('btn-run').addEventListener('click', async () => {
         height: battlefield.height,
         blocked: null,
         terrain: battlefield.terrain,
+        elevation: battlefield.elevation,
+        ceiling: battlefield.ceiling || 0,
       },
       placement: buildPlacementOverride(),
     };
@@ -1517,6 +1559,7 @@ document.getElementById('btn-run').addEventListener('click', async () => {
       },
     });
     lastSimResult = result;
+    if (activeReplayInst) { activeReplayInst.destroy(); activeReplayInst = null; }
     renderResults(result);
   } catch (e) {
     root.innerHTML = `<div style="color:#e77878; padding:1rem">Sim failed: ${escapeHtml(e.message || String(e))}</div>`;
@@ -1787,9 +1830,7 @@ function switchReplay(which) {
   if (!trial) return;
   const host = document.getElementById('result-viewer-host');
   if (!host) return;
-  if (activeReplayInst && typeof activeReplayInst.pause === 'function') {
-    activeReplayInst.pause();  // stop autoplay on previous viewer
-  }
+  if (activeReplayInst) activeReplayInst.destroy();   // stop autoplay, free the 3D board
   host.innerHTML = '';
   activeReplayInst = CrucibleViewer.mount(host, trial);
 }
@@ -1902,11 +1943,15 @@ function loadBattlefield() {
         }
         // v4.1: starting placements, keyed 'pc:<pmId>' / 'm:<Name>#<i>'.
         if (!obj.placements || typeof obj.placements !== 'object') obj.placements = {};
+        if (!Array.isArray(obj.elevation) || obj.elevation.length !== obj.height) {
+          obj.elevation = CrucibleSpatial.landscape('flat', obj.width, obj.height);
+        }
         return obj;
       }
     }
   } catch (e) { console.warn('battlefield load failed', e); }
-  return { width: 20, height: 20, terrain: emptyTerrain(20, 20), placements: {} };
+  return { width: 20, height: 20, terrain: emptyTerrain(20, 20),
+           elevation: CrucibleSpatial.landscape('flat', 20, 20), ceiling: 0, placements: {} };
 }
 
 function saveBattlefield() {
@@ -1914,7 +1959,14 @@ function saveBattlefield() {
 }
 
 let battlefield = loadBattlefield();
-let currentBrush = 'erase';            // 'erase' | 'wall' | 'difficult' | 'damaging' | 'cover-half' | 'cover-34'
+// 'erase' | 'wall' | 'difficult' | 'damaging' | 'cover-half' | 'cover-34' | 'raise' | 'lower' | 'level'
+let currentBrush = 'erase';
+let brushSize = 1;                     // cells across
+let brushLevel = 2;                    // ground level the 'level' brush paints, in 5-ft steps
+let strokeCells = new Set();           // cells this drag has already painted
+let landscapeChoice = 'hill';
+let placementAltitude = 0;             // cells above ground for the next flier placed
+let preview3d = null;                  // CrucibleViewer3D instance while the preview is open
 let damagingBrushSpec = { dice: '1d6', mod: 0, dmgType: 'fire' };
 let isPainting = false;
 let placementSelected = null;          // token key awaiting a grid click, or null
@@ -1930,7 +1982,8 @@ function placementTokens() {
   for (const pm of party) {
     const nm = (pm.identity && pm.identity.name) || pm.id;
     out.push({ key: 'pc:' + pm.id, side: 'pc', name: nm,
-               label: nm.slice(0, 2).toUpperCase(), sizeCells: 1,
+               label: nm.slice(0, 2).toUpperCase(),
+               sizeCells: Crucible.sizeToCells(pm.combat.size || 1), fly: pm.combat.flySpeed || 0,
                color: (typeof CrucibleViewer !== 'undefined') ? CrucibleViewer.pcColor('pc:' + pm.id) : '#4ca0d0' });
   }
   const counters = {};
@@ -1941,7 +1994,8 @@ function placementTokens() {
       out.push({ key: 'm:' + name + '#' + counters[name], side: 'monster',
                  name: name + (p.count > 1 || counters[name] > 1 ? ' #' + counters[name] : ''),
                  label: name.slice(0, 2).toUpperCase(),
-                 sizeCells: Crucible.monsterSizeCells(p.monster), color: '#c85050' });
+                 sizeCells: Crucible.monsterSizeCells(p.monster),
+                 fly: Crucible.monsterMovement(p.monster).flySpeed, color: '#c85050' });
     }
   }
   return out;
@@ -1953,7 +2007,7 @@ function buildPlacementOverride() {
   const pls = battlefield.placements || {};
   for (const pm of party) {
     const p = pls['pc:' + pm.id];
-    if (p) placement.push({ id: 'pc:' + pm.id, x: p.x, y: p.y });
+    if (p) placement.push({ id: 'pc:' + pm.id, x: p.x, y: p.y, z: p.z || 0 });
   }
   const counters = {};
   for (const pick of picks) {
@@ -1961,7 +2015,7 @@ function buildPlacementOverride() {
       const name = pick.monster.name;
       counters[name] = (counters[name] || 0) + 1;
       const p = pls['m:' + name + '#' + counters[name]];
-      if (p) placement.push({ id: pick.pickId + ':' + i, x: p.x, y: p.y });
+      if (p) placement.push({ id: pick.pickId + ':' + i, x: p.x, y: p.y, z: p.z || 0 });
     }
   }
   return placement;
@@ -1985,10 +2039,14 @@ function rollPlacements() {
   const tokens = placementTokens();
   if (!tokens.length) { UI.toast('Add PCs and monsters first.', 'info'); return; }
   const map = { width: battlefield.width, height: battlefield.height, terrain: battlefield.terrain };
+  const kept = battlefield.placements || {};
   const placed = CrucibleSpatial.generatePlacements(scenarioChoice,
     tokens.map(t => ({ id: t.key, side: t.side, sizeCells: t.sizeCells })), map, Math.random);
   battlefield.placements = {};
-  for (const p of placed) battlefield.placements[p.id] = { x: p.x, y: p.y };
+  for (const p of placed) {
+    const up = kept[p.id] && kept[p.id].z;     // a flier keeps its height
+    battlefield.placements[p.id] = up ? { x: p.x, y: p.y, z: up } : { x: p.x, y: p.y };
+  }
   placementSelected = null;
   saveBattlefield();
   renderBattlefieldPanel();
@@ -1998,19 +2056,21 @@ function setMapSize(w, h) {
   w = Math.max(5, Math.min(50, parseInt(w) || battlefield.width));
   h = Math.max(5, Math.min(50, parseInt(h) || battlefield.height));
   const next = emptyTerrain(w, h);
+  const ground = CrucibleSpatial.landscape('flat', w, h);
   // Preserve existing cells in the overlap.
   const oldH = Math.min(h, battlefield.height);
   const oldW = Math.min(w, battlefield.width);
   for (let y = 0; y < oldH; y++) {
     for (let x = 0; x < oldW; x++) {
       next[y][x] = battlefield.terrain[y][x] || null;
+      ground[y][x] = battlefield.elevation[y][x] || 0;
     }
   }
   const placements = {};
   for (const [k, p] of Object.entries(battlefield.placements || {})) {
     if (p && p.x < w && p.y < h) placements[k] = p;   // drop out-of-bounds on shrink
   }
-  battlefield = { width: w, height: h, terrain: next, placements };
+  battlefield = { ...battlefield, width: w, height: h, terrain: next, elevation: ground, placements };
   saveBattlefield();
   renderBattlefieldPanel();
 }
@@ -2020,8 +2080,45 @@ function setBrush(name) {
   renderBattlefieldPanel();
 }
 
+const MAX_LEVEL = 20;                  // 100 ft up or down
+async function applyLandscape() {
+  const shaped = battlefield.elevation.some(row => row.some(Boolean));
+  if (shaped && !await UI.confirmDialog('Replace the ground heights you have now? Walls, cover and starting positions stay.',
+    { confirmLabel: 'Replace', danger: false })) return;
+  battlefield.elevation = CrucibleSpatial.landscape(landscapeChoice, battlefield.width, battlefield.height);
+  saveBattlefield();
+  renderBattlefieldPanel();
+}
+function setCeiling(feet) {
+  battlefield.ceiling = Math.max(0, Math.round((Number(feet) || 0) / 5));
+  saveBattlefield();
+}
+
+// Paint the brush centred on (x, y). Each cell changes once per drag, so
+// "raise" goes up one step however slowly you move.
+function paintBrush(x, y) {
+  const back = Math.floor((brushSize - 1) / 2);
+  let changed = false;
+  for (let dy = 0; dy < brushSize; dy++) {
+    for (let dx = 0; dx < brushSize; dx++) {
+      const cx = x - back + dx, cy = y - back + dy, k = cx + ',' + cy;
+      if (strokeCells.has(k)) continue;
+      strokeCells.add(k);
+      paintCell(cx, cy);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 function paintCell(x, y) {
   if (x < 0 || y < 0 || x >= battlefield.width || y >= battlefield.height) return;
+  if (['raise', 'lower', 'level'].includes(currentBrush)) {
+    const now = battlefield.elevation[y][x] || 0;
+    const to = currentBrush === 'level' ? brushLevel : now + (currentBrush === 'raise' ? 1 : -1);
+    battlefield.elevation[y][x] = Math.max(-MAX_LEVEL, Math.min(MAX_LEVEL, to));
+    return;
+  }
   let cell = null;
   if (currentBrush === 'wall') cell = { type: 'wall' };
   else if (currentBrush === 'difficult') cell = { type: 'difficult' };
@@ -2038,8 +2135,49 @@ function paintCell(x, y) {
 
 function clearBattlefield() {
   battlefield.terrain = emptyTerrain(battlefield.width, battlefield.height);
+  battlefield.elevation = CrucibleSpatial.landscape('flat', battlefield.width, battlefield.height);
+  battlefield.ceiling = 0;
   saveBattlefield();
   renderBattlefieldPanel();
+}
+
+const BRUSH_HELP = {
+  'erase': 'Remove walls, cover and hazards. Ground height stays.',
+  'wall': 'Reaches the ceiling: nothing climbs, flies or sees over it. For a wall that can be climbed, raise the ground instead.',
+  'cover-half': '3 ft obstacle: +2 AC and DEX saves behind it. A shot from high enough goes over it.',
+  'cover-34': '10 ft obstacle: +5 AC and DEX saves behind it. A shot from high enough goes over it.',
+  'raise': 'Up 5 ft per stroke', 'lower': 'Down 5 ft per stroke', 'level': 'Paint one exact height',
+};
+
+// The 3D preview lives outside the panel so repainting does not rebuild it.
+function togglePreview3d() {
+  const box = document.getElementById('battlefield-3d');
+  if (preview3d) { preview3d.destroy(); preview3d = null; box.hidden = true; }
+  else {
+    box.hidden = false;
+    box.innerHTML = '<div></div>';
+    preview3d = CrucibleViewer3D.create(box.firstElementChild, battlefield);
+    if (!preview3d) { box.hidden = true; UI.toast('This browser could not open a 3D view.', 'error'); }
+  }
+  renderBattlefieldPanel();
+}
+let previewQueued = false;
+function refreshPreview3d() {
+  if (!preview3d || previewQueued) return;
+  previewQueued = true;
+  setTimeout(() => {
+    previewQueued = false;
+    if (!preview3d) return;
+    preview3d.setMap(battlefield);
+    const combatants = placementTokens().map(t => {
+      const p = (battlefield.placements || {})[t.key];
+      if (!p) return null;
+      const g = CrucibleSpatial.groundUnder(battlefield, p.x, p.y, t.sizeCells);
+      return { id: t.key, name: t.name, side: t.side, color: t.color, sizeCells: t.sizeCells, flySpeed: t.fly,
+               x: p.x, y: p.y, z: g + (p.z || 0), hp: 1, maxHp: 1 };
+    }).filter(Boolean);
+    preview3d.update({ combatants }, null, 0);
+  }, 30);
 }
 
 function renderBattlefieldPanel() {
@@ -2062,6 +2200,11 @@ function renderBattlefieldPanel() {
       else if (t && (t.type === 'cover-half' || t.type === 'cover-34')) {
         const ch = Math.round(CELL * (t.type === 'cover-34' ? 0.72 : 0.45));
         overlay = `<g class="terrain-cover"><rect x="${px}" y="${py + CELL - ch}" width="${CELL}" height="${ch}" /></g>`;
+      }
+      const lvl = battlefield.elevation[y][x] || 0;
+      if (lvl) {
+        overlay = `<g class="terrain-level"><rect x="${px}" y="${py}" width="${CELL}" height="${CELL}" style="fill:${CrucibleViewer.levelFill(lvl)}" />
+                   <text x="${px + 1.5}" y="${py + 7}">${lvl * 5}</text></g>` + overlay;
       }
       cellsHtml.push(
         overlay +
@@ -2087,6 +2230,7 @@ function renderBattlefieldPanel() {
               stroke="${t.side === 'pc' ? '#f8f5ee' : '#2a1515'}" stroke-width="1.5" />
       <text x="${cxp}" y="${cyp + 3.5}" text-anchor="middle"
             style="font: 700 ${Math.max(8, n * 7)}px var(--font-body); fill:#101418;">${escapeHtml(t.label)}</text>
+      ${p.z ? `<text x="${cxp}" y="${p.y * CELL + n * CELL + 5}" text-anchor="middle" style="font: 700 8px var(--font-body); fill:#ffdd99;">↑${p.z * 5}</text>` : ''}
     </g>`;
   }).join('');
   const chipsHtml = tokens.map(t => {
@@ -2114,6 +2258,9 @@ function renderBattlefieldPanel() {
       </div>
       ${placementSelected ? `<div style="color:var(--c-teal-bright); font-size:0.78rem;">
         Placing <b>${escapeHtml((tokens.find(t => t.key === placementSelected) || {}).name || '')}</b> — click a grid cell. Click a placed token to pick it up.
+        ${(tokens.find(t => t.key === placementSelected) || {}).fly ? `<label style="display:block; margin-top:0.25rem;">Start in the air, feet above the ground
+          <input class="pc-input" type="number" min="0" max="80" step="5" style="width:4.5rem" value="${placementAltitude * 5}"
+                 onchange="placementAltitude = Math.max(0, Math.round((Number(this.value) || 0) / 5))"></label>` : ''}
       </div>` : `<div style="color:var(--c-ink-faint); font-size:0.78rem;">
         Unplaced combatants use the default opposing rows. Placements are kept between sessions.
       </div>`}` : '';
@@ -2148,13 +2295,30 @@ function renderBattlefieldPanel() {
         <span style="color:var(--c-ink-faint); font-size:0.8rem">Brush:</span>
         <div class="terrain-paint-brushes">
           ${[['erase','erase'],['wall','wall'],['difficult','difficult'],['damaging','damaging'],
-             ['cover-half','cover ½'],['cover-34','cover ¾']].map(([b, label]) =>
+             ['cover-half','cover ½'],['cover-34','cover ¾'],['raise','raise'],['lower','lower'],['level','set height']].map(([b, label]) =>
             `<button class="${currentBrush === b ? 'active' : ''}" onclick="setBrush('${b}')"
-                     title="${b.startsWith('cover') ? 'Low obstacle: grants ' + (b === 'cover-34' ? '+5' : '+2') + ' AC and DEX saves to targets behind it; does not block movement or sight' : ''}">${label}</button>`
+                     title="${BRUSH_HELP[b] || ''}">${label}</button>`
           ).join('')}
         </div>
       </div>
       ${damagingFields}
+      <div class="terrain-paint-row">
+        <label>Brush size <select class="pc-input" onchange="brushSize = Number(this.value)">
+          ${[1, 2, 3, 5].map(n => `<option value="${n}" ${n === brushSize ? 'selected' : ''}>${n}×${n}</option>`).join('')}</select></label>
+        ${currentBrush === 'level' ? `<label>Height (ft) <input class="pc-input" type="number" step="5" min="${-MAX_LEVEL * 5}" max="${MAX_LEVEL * 5}"
+          style="width:4.5rem" value="${brushLevel * 5}" onchange="brushLevel = Math.round((Number(this.value) || 0) / 5)"></label>` : ''}
+        <label title="0 = open sky. Limits how high anything can fly.">Ceiling (ft, 0 = sky) <input class="pc-input" type="number" step="5" min="0" max="200"
+          style="width:4.5rem" value="${(battlefield.ceiling || 0) * 5}" onchange="setCeiling(this.value)"></label>
+      </div>
+      <div class="terrain-paint-row">
+        <label>Landscape <select class="pc-input" onchange="landscapeChoice = this.value">
+          ${[['flat','flat'],['hill','hill'],['cliff','20 ft cliff with a ramp'],['ravine','ravine with a bridge'],
+             ['tower','keep with steps'],['terraces','terraces']].map(([v, l]) =>
+            `<option value="${v}" ${v === landscapeChoice ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <button class="btn btn--sm" onclick="applyLandscape()">Apply</button>
+        <button class="btn btn--sm" ${CrucibleViewer3D.supported() ? '' : 'disabled title="This browser has no WebGL"'}
+                onclick="togglePreview3d()">${preview3d ? 'Close 3D preview' : 'Show in 3D'}</button>
+      </div>
       ${placementRow}
       <svg class="terrain-paint-grid" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"
            onmousedown="onTerrainPaintDown(event)"
@@ -2166,6 +2330,7 @@ function renderBattlefieldPanel() {
         <g class="place-tokens" style="pointer-events:none;">${tokensHtml}</g>
       </svg>
     </div>`;
+  refreshPreview3d();
 }
 
 function onTerrainPaintDown(ev) {
@@ -2187,6 +2352,7 @@ function onTerrainPaintDown(ev) {
     }
   }
   isPainting = true;
+  strokeCells = new Set();
   paintAtEvent(ev);
 }
 
@@ -2217,7 +2383,7 @@ function placeTokenAt(key, x, y) {
       }
     }
   }
-  battlefield.placements[key] = { x, y };
+  battlefield.placements[key] = t.fly && placementAltitude ? { x, y, z: placementAltitude } : { x, y };
   // Auto-advance to the next unplaced token for fast setup.
   const next = placementTokens().find(tt => !(battlefield.placements || {})[tt.key]);
   placementSelected = next ? next.key : null;
@@ -2240,9 +2406,8 @@ function paintAtEvent(ev) {
   if (!target || !target.classList.contains('cell')) return;
   const x = parseInt(target.dataset.x, 10);
   const y = parseInt(target.dataset.y, 10);
-  paintCell(x, y);
-  // Re-render lazily on mouseup; for now refresh each paint event for visual feedback.
-  renderBattlefieldPanel();
+  // Redraw only when the drag reaches a new cell.
+  if (paintBrush(x, y)) renderBattlefieldPanel();
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -2617,6 +2782,15 @@ function renderOverrideFields(pa, pickId, idx) {
         oninput="overrideField('${pickId}', ${idx}, 'saveDc', parseInt(this.value)||10)"></label>
       <label>AoE targets <input type="number" value="${pa.aoeTargets ?? 1}" class="pc-input"
         oninput="overrideField('${pickId}', ${idx}, 'aoeTargets', parseInt(this.value)||1)"></label>
+      <label>Area
+        <select onchange="overrideField('${pickId}', ${idx}, 'shape', this.value || null)">
+          ${[['','single target'],['cone','cone'],['line','line'],['sphere','sphere'],['cube','cube'],['cylinder','cylinder'],['emanation','around itself']].map(([v, l]) =>
+            `<option value="${v}" ${(pa.shape||'')===v?'selected':''}>${l}</option>`).join('')}
+        </select></label>
+      <label title="Length of a cone or line, radius of a sphere, cylinder or aura, side of a cube">Area size (ft) <input type="number" min="0" step="5" value="${(pa.size||0)*5}" class="pc-input"
+        oninput="overrideField('${pickId}', ${idx}, 'size', Math.round((Number(this.value)||0)/5))"></label>
+      <label title="How far away the target or the area can be. Not used by cones, lines and auras.">Range (ft) <input type="number" min="0" step="5" value="${(typeof pa.range === 'number' ? pa.range : 0)*5}" class="pc-input"
+        oninput="overrideField('${pickId}', ${idx}, 'range', Math.round((Number(this.value)||0)/5) || undefined)"></label>
       <label><input type="checkbox" ${pa.halfOnSave ? 'checked' : ''}
         onchange="overrideField('${pickId}', ${idx}, 'halfOnSave', this.checked)"> half on save</label>
       <label>Damage on fail (dice±mod type per line)

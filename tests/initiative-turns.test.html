@@ -121,6 +121,10 @@ eq(T.resolveDamage(null, [{ amount: 12, type: 'fire' }]).total, 12, 'no stat blo
 eq([T.immuneTo(drake, 'Exhaustion'), T.immuneTo(drake, 'Charmed'), T.immuneTo(drake, 'Prone')], [true, true, false], 'condition immunities');
 eq(['14 fire', '14f', '9', 'x', '7 zz', '5 co'].map(T.parseAmount).map(a => a && [a.amount, a.type]), [[14, 'fire'], [14, 'fire'], [9, ''], null, null, [5, 'cold']], 'typed amounts');
 
+// ── random-effect actions ──
+const rays = T.buildKit({ name: 'Test Gazer', actions: [{ name: 'Eye Rays', body: 'It shoots one of the following rays at a target within 90 feet (roll 1d2): • Hot Ray. Dexterity Saving Throw: DC 12. Failure: 7 (2d6) Fire damage. • Cold Ray. Constitution Saving Throw: DC 13. Failure: 9 (2d8) Cold damage.' }] }).groups[0].items;
+eq(rays.map(i => [i.name, i.kind, i.dc || 0, (i.damage || []).map(d => d.dice).join('+')]), [['Eye Rays', 'text', 0, ''], ['Hot Ray', 'save', 12, '2d6'], ['Cold Ray', 'save', 13, '2d8']], 'one button per ray, damage not summed');
+
 log(failed ? `\n${failed} FAILED, ${passed} passed` : `\nALL PASS (${passed})`);
 </script>
 </body></html>

@@ -7,7 +7,52 @@ Dates are YYYY-MM-DD.
 
 ---
 
-## [Unreleased] — 2026-12-23
+## [Unreleased] — 2026-12-24
+
+### Crucible: fights in three dimensions
+
+Pages only — no worker change.
+
+**Rules.** On flat, wall-free ground, fights between Small and Medium creatures
+that neither fly nor use monster areas come out as before, roll for roll.
+- Every creature has a height and fills a cube its own size. Reach, range,
+  sight, cover, opportunity attacks and pushes are all measured in 3D.
+- Ground has levels (5-ft steps). A step up costs 5 ft extra; sheer faces are
+  climbed at double cost, or normal cost with a climb speed, and a creature can
+  stop part-way. Ledges block sight or give half or three-quarters cover.
+- Fliers fly (speed, hover, Flyby and Spider Climb come from the stat block).
+  Ones that fight from range climb out of melee reach. Without hover they fall
+  when prone, held or helpless.
+- Falling: 1d6 per 10 ft, and prone. Brutes and frontline PCs push enemies off
+  drops of 20 ft or more. Nothing can be shoved or grappled if it is two
+  sizes larger.
+- Creatures route around walls and cliffs instead of stalling behind them.
+
+**Attacks.**
+- Monster area attacks have their real shape, size and range: cone, line,
+  sphere, cube, cylinder, or around the monster. Before, a breath weapon
+  needed someone adjacent and then hit anyone on the map.
+- A ready breath weapon is used when it beats Multiattack; before, most
+  roles always chose Multiattack. Dragons are much harder as a result.
+- Large creatures are caught if any part of them is in the area.
+- Area damage counts in the per-action table (it always showed 0).
+- Random-effect actions (eye rays) are read one option at a time; all ten rays'
+  damage used to be added together. The War Table gets one button per ray.
+- A melee PC with no way to reach a flier switches to a thrown or ranged
+  attack, or the results warn that they had none.
+
+**Battlefield editor.** Raise, lower and set-height brushes, brush sizes,
+ready-made landscapes, a ceiling, a 3D preview, and a starting height for
+fliers. Character sheets have size, fly speed, climb speed and hover. Saved
+monster actions can have their area edited.
+
+**Replay.** New `crucible-viewer3d.js`: a 3D board (drag to turn, scroll to
+zoom, full screen), with the flat map one click away. HP bars now follow area
+damage, and hazard damage no longer counts twice on them.
+
+- Not modelled: jumping, swimming and burrowing, moving through other
+  creatures' spaces, high-ground bonuses (the 5e rules have none), and
+  legendary actions.
 
 ### Crucible: regeneration stops when it should
 

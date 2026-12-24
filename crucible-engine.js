@@ -254,6 +254,37 @@
     const key = String(size || '').trim().toLowerCase();
     return SIZE_CELLS[key] || 1;
   }
+  // Size as a rank (Tiny 0 … Gargantuan 5) for "no more than one size larger".
+  const SIZE_NAMES = ['tiny', 'small', 'medium', 'large', 'huge', 'gargantuan'];
+  function sizeRank(size, cells) {
+    const i = SIZE_NAMES.indexOf(String(size || '').trim().toLowerCase());
+    return i >= 0 ? i : Math.min(5, Math.max(1, cells || 1) + 1);
+  }
+  const rankOf = c => (typeof c.sizeRank === 'number' ? c.sizeRank : sizeRank(null, c.sizeCells));
+  // Shoving and grappling: the target may be at most one size larger.
+  function canManhandle(attacker, target) { return rankOf(target) <= rankOf(attacker) + 1; }
+
+  // Flying, climbing and hovering, in cells per turn, from the bestiary's
+  // speed block or its "30 ft., Fly 60 ft. (hover)" text.
+  function monsterMovement(m) {
+    const sp = (m && m.speed && typeof m.speed === 'object') ? m.speed : {};
+    const text = String((m && (m.speedText || (typeof m.speed === 'string' ? m.speed : ''))) || '');
+    const traits = ((m && m.traits) || []).map(t => String((t && t.name) || '')).join('|');
+    const feet = kind => {
+      if (typeof sp[kind] === 'number') return sp[kind];
+      const hit = new RegExp('\\b' + kind + '\\s+(\\d+)', 'i').exec(text);
+      return hit ? parseInt(hit[1], 10) : 0;
+    };
+    const cells = ft => Math.max(0, Math.floor(ft / 5));
+    const climb = cells(feet('climb'));
+    return {
+      flySpeed: cells(feet('fly')),
+      climbSpeed: climb || (/spider climb/i.test(traits) ? monsterSpeedCells(m) : 0),
+      hover: !!sp.hover || /\bhover\b/i.test(text),
+      flyby: /\bflyby\b/i.test(traits),
+    };
+  }
+
   function monsterSizeCells(m) {
     if (!m) return 1;
     const s = m.size || (Array.isArray(m.sizes) && m.sizes[0]);
@@ -302,6 +333,16 @@
     return best;
   }
 
+  // A random-effect action ("roll 1d10 for which ray") becomes the one it
+  // rolled; anything else comes back as it was. An option the sim can't model
+  // still uses up the shot.
+  function rollMenu(action, rng) {
+    if (!action || !Array.isArray(action.menu) || !action.menu.length) return action;
+    const pick = action.menu[Math.min(action.menu.length - 1, Math.floor(rng() * action.menu.length))];
+    return { ...pick, sourceActionName: action.sourceActionName + ': ' + pick.sourceActionName,
+             usesFrom: action.sourceActionName };
+  }
+
   function targetSaveBonus(target, ability) {
     if (!target || !ability) return 0;
     if (target.side === 'pc' && target.pm) return saveBonus(target.pm, ability);
@@ -315,6 +356,7 @@
   // `_ownerActions` reference (set by the caller before scoring).
   function actionEv(action, target, ctx) {
     if (!action || !target) return 0;
+    if (action.menu) return action.menu.reduce((n, a) => n + actionEv(a, target, ctx), 0) / action.menu.length;
     if (action.kind === 'attack') {
       const p = clamp01((21 + (action.toHit || 0) - (target.ac || 10)) / 20);
       const dmg = sumDice(action.damage);
@@ -762,7 +804,10 @@
         // v3.8: grid footprint (cells per side). PCs default to 1×1 unless the
         // sheet carries an explicit sizeCells override.
         sizeCells: sizeToCells(pm.combat.sizeCells || pm.combat.size || 1),
-        x: 0, y: 0,  // populated by placeCombatants in runTrial
+        sizeRank: sizeRank(pm.combat.size, sizeToCells(pm.combat.sizeCells || pm.combat.size || 1)),
+        flySpeed: pm.combat.flySpeed || 0, climbSpeed: pm.combat.climbSpeed || 0,
+        hover: !!pm.combat.hover, flyby: false,
+        x: 0, y: 0, z: 0,  // populated by placeCombatants in runTrial
       });
       // v3.8: thrown-weapon ammo. A 'both' PC action defaults to 2 throws
       // unless the sheet sets an explicit ammo count (null = unlimited).
@@ -810,7 +855,9 @@
           naturalReach: monsterReachCells(m),
           // v3.8: grid footprint derived from the bestiary size string.
           sizeCells: monsterSizeCells(m),
-          x: 0, y: 0,
+          sizeRank: sizeRank(m.size || (Array.isArray(m.sizes) && m.sizes[0]), monsterSizeCells(m)),
+          ...monsterMovement(m),
+          x: 0, y: 0, z: 0,
           reactionAvailableThisRound: true,
           // v3 turn-scoped flags (NOT in the conditions duration Map).
           dodging: false, hidden: false, helped: false, disengagedThisTurn: false,
@@ -853,7 +900,64 @@
     const base = c.speed || 0;
     const cc = c.conditions;
     if (cc && (cc.has('grappled') || cc.has('restrained'))) return 0;
-    return base;
+    return canFlyNow(c) ? Math.max(base, c.flySpeed) : base;
+  }
+
+  // ─────────── Height: flying, holding on, falling ───────────
+  // Without hover, a flier drops once it is prone, helpless or held (2024 PHB).
+  const HELPLESS = ['incapacitated', 'paralyzed', 'stunned', 'unconscious'];
+  const has = (c, list) => !!c.conditions && list.some(n => c.conditions.has(n));
+  function canFlyNow(c) {
+    return c.flySpeed > 0 && !c.dead && !c.downed
+      && (!!c.hover || !has(c, ['prone', 'grappled', 'restrained', ...HELPLESS]));
+  }
+
+  // Options for the CrucibleSpatial searches: how c moves and who is in the way.
+  function moveOpts(c, combatants, maxSteps, extra) {
+    return { maxSteps, occupied: CrucibleSpatial.occupancy(combatants, c), sizeCells: c.sizeCells,
+             fly: canFlyNow(c), climb: c.climbSpeed > 0, ...extra };
+  }
+
+  // Bring down anyone with nothing holding them up: 1d6 per 10 ft (20d6 at
+  // most) and prone. Called after anything that can push, trip or kill.
+  function settleFalls(combatants, map, rng, events, round) {
+    if (!map || typeof CrucibleSpatial === 'undefined') return;
+    for (const c of combatants) {
+      if (!CrucibleSpatial.isAirborne(map, c)) continue;
+      const out = c.dead || c.downed;
+      const slipping = c._slipping;                // just pushed: no chance to grab the edge
+      c._slipping = false;
+      if (!out && (canFlyNow(c) || (!slipping && !has(c, ['prone', ...HELPLESS])
+          && CrucibleSpatial.canCling(map, c.x, c.y, c.z, c.sizeCells || 1)))) continue;
+      const from = { x: c.x, y: c.y, z: c.z };
+      const spot = CrucibleSpatial.landingSpot(map, c, combatants);
+      const cells = Math.max(0, from.z - spot.z), dice = Math.min(20, Math.floor(cells / 2));
+      c.x = spot.x; c.y = spot.y; c.z = spot.z;
+      const amount = dice && !out ? rollDice(dice + 'd6', rng) : 0;
+      events.push({ type: 'fall', round, who: c.id, name: c.name, from, to: spot, cells, amount });
+      if (amount > 0) {
+        c.conditions.set('prone', 99);           // cleared by stand-up
+        applyDamage(c, amount, 'bludgeoning', null, events, round, 'Fall', 'falling');
+      }
+    }
+  }
+
+  // Direction from a to b on the grid, 0 on an axis where they overlap.
+  function awayFrom(a, b) {
+    const side = (p, n, q, m) => (q > p + n - 1 ? 1 : q + m - 1 < p ? -1 : 0);
+    const n = a.sizeCells || 1, m = b.sizeCells || 1;
+    return { dx: side(a.x, n, b.x, m), dy: side(a.y, n, b.y, m) };
+  }
+
+  // How far a one-cell shove would drop the target. 0 = nowhere to fall, or
+  // it cannot be shoved there at all.
+  function dropBehind(attacker, target, map, combatants) {
+    if (!map || canFlyNow(target) || !canManhandle(attacker, target)) return 0;
+    const { dx, dy } = awayFrom(attacker, target);
+    if (!dx && !dy) return 0;
+    const x = target.x + dx, y = target.y + dy;
+    if (!footprintFits(map, x, y, target, combatants)) return 0;
+    return Math.max(0, (target.z || 0) - CrucibleSpatial.groundUnder(map, x, y, target.sizeCells || 1));
   }
 
   function rollRecharge(c, actions, rng) {
@@ -946,6 +1050,8 @@
 
   // ─────────── Action availability ───────────
   function isAvailable(c, action) {
+    // Tried this turn and found to have no legal target from here.
+    if (c._blocked && c._blocked.has(action.sourceActionName || action.name)) return false;
     if (action.usesPerDay != null) {
       const left = c.slotsLeft[action.sourceActionName || action.name];
       if (left == null) return action.usesPerDay > 0;
@@ -1283,27 +1389,29 @@
   // call sites without it simply skip (no push, no crash).
   // v3.8: does target's N×N footprint fit at anchor (ax, ay) — in-bounds,
   // no wall, and not overlapping any other living combatant's footprint?
+  // Higher ground there stops it like a wall does.
   function footprintFits(map, ax, ay, target, combatants) {
     const n = Math.max(1, (target && target.sizeCells) || 1);
-    const occupied = new Set();
-    for (const d of (combatants || [])) {
-      if (d === target || d.dead || d.downed || typeof d.x !== 'number') continue;
-      for (const cell of CrucibleSpatial.footprintCells(d)) occupied.add(cell.x + ',' + cell.y);
-    }
+    const z = (target && target.z) || 0;
+    const occupied = CrucibleSpatial.occupancy(combatants, target);
     for (let dy = 0; dy < n; dy++) {
       for (let dx = 0; dx < n; dx++) {
         const cx = ax + dx, cy = ay + dy;
         if (cx < 0 || cx >= map.width || cy < 0 || cy >= map.height) return false;
         if (CrucibleSpatial.isWall(map, cx, cy)) return false;
-        if (occupied.has(cx + ',' + cy)) return false;
+        if (CrucibleSpatial.groundAt(map, cx, cy) > z) return false;
+        if (occupied.hits(cx, cy, z, n)) return false;
       }
     }
     return true;
   }
 
+  // Position for the event log; z only when there is one to speak of.
+  function at(c) { return c.z ? { x: c.x, y: c.y, z: c.z } : { x: c.x, y: c.y }; }
+
   function pushTarget(attacker, target, cells, map, combatants, events, round) {
     if (!map || typeof CrucibleSpatial === 'undefined' || target.dead) return 0;
-    const dx = Math.sign(target.x - attacker.x), dy = Math.sign(target.y - attacker.y);
+    const { dx, dy } = awayFrom(attacker, target);
     if (dx === 0 && dy === 0) return 0;
     let moved = 0;
     for (let i = 0; i < cells; i++) {
@@ -1311,11 +1419,12 @@
       // Move the anchor only if the whole footprint clears at the new anchor.
       if (!footprintFits(map, nx, ny, target, combatants)) break;
       target.x = nx; target.y = ny; moved++;
+      if (CrucibleSpatial.isAirborne(map, target)) { target._slipping = true; if (!canFlyNow(target)) break; }
     }
     if (moved > 0) {
       events.push({ type: 'push', round, who: attacker.id, name: attacker.name,
                     target: target.id, targetName: target.name,
-                    cells: moved, to: { x: target.x, y: target.y } });
+                    cells: moved, to: at(target) });
     }
     return moved;
   }
@@ -1417,6 +1526,11 @@
   // grappler's id so release/escape work. Requires melee adjacency.
   function resolveGrapple(attacker, target, rng, events, round) {
     const dc = maneuverDc(attacker);
+    if (!canManhandle(attacker, target)) {
+      events.push({ type: 'grapple', round, who: attacker.id, name: attacker.name,
+                    target: target.id, targetName: target.name, success: false, reason: 'too-big' });
+      return false;
+    }
     const roll = rollD20(rng, 0) + maneuverSaveBonus(target);
     const success = roll < dc;
     if (success) {
@@ -1434,6 +1548,11 @@
   // mode 'prone' → knocked prone. Fail-safe: an invalid push cell degrades
   // to no effect (the save still happened).
   function resolveShove(attacker, target, rng, events, round, map, combatants, mode) {
+    if (!canManhandle(attacker, target)) {
+      events.push({ type: 'shove', round, who: attacker.id, name: attacker.name,
+                    target: target.id, targetName: target.name, mode, outcome: 'too-big', to: null });
+      return 'too-big';
+    }
     const dc = maneuverDc(attacker);
     const roll = rollD20(rng, 0) + maneuverSaveBonus(target);
     const failed = roll < dc;
@@ -1443,14 +1562,14 @@
         target.conditions.set('prone', 99);    // cleared by stand-up
         outcome = 'prone';
       } else {
-        const dx = Math.sign(target.x - attacker.x);
-        const dy = Math.sign(target.y - attacker.y);
+        const { dx, dy } = awayFrom(attacker, target);
         const nx = target.x + dx, ny = target.y + dy;
         // v3.8: move the anchor only if the target's whole footprint fits.
         const fits = map && typeof CrucibleSpatial !== 'undefined'
           && footprintFits(map, nx, ny, target, combatants);
         if (fits && (dx !== 0 || dy !== 0)) {
           target.x = nx; target.y = ny;
+          target._slipping = CrucibleSpatial.isAirborne(map, target);
           outcome = 'pushed';
         } else {
           outcome = 'blocked';
@@ -1460,7 +1579,7 @@
     events.push({ type: 'shove', round, who: attacker.id, name: attacker.name,
                   target: target.id, targetName: target.name, mode,
                   outcome, roll, dc,
-                  to: outcome === 'pushed' ? { x: target.x, y: target.y } : null });
+                  to: outcome === 'pushed' ? at(target) : null });
     return outcome;
   }
 
@@ -1511,26 +1630,14 @@
   // attacks whenever the mover leaves an enemy's threatened reach. Emits a
   // single `move` event tagged with `reason` (e.g. 'engage' for free
   // movement, 'dash' when the action is being spent as Dash). Returns the
-  // number of cells actually traversed (may be 0 if blocked or dead mid-step).
-  function executeMove(c, target, maxSteps, reason, combatants, map, rng, events, round) {
+  // movement spent, in cells: rough ground, climbing and slopes cost extra
+  // (0 if blocked). `reach` lets it settle for reach distance when it cannot
+  // get next to the target.
+  function executeMove(c, target, maxSteps, reason, combatants, map, rng, events, round, reach) {
     if (typeof CrucibleSpatial === 'undefined') return 0;
     if (maxSteps <= 0) return 0;
-    // Build occupied-cells set so the path can't pass through other
-    // combatants. Self is excluded (we're leaving), and the target's cell
-    // is implicitly avoided by stopWhenAdjacent.
-    const occupied = new Set();
-    for (const d of combatants) {
-      if (d === c || d.dead || d.downed) continue;
-      if (typeof d.x !== 'number' || typeof d.y !== 'number') continue;
-      // v3.8: block every cell of the other combatant's footprint.
-      for (const cell of CrucibleSpatial.footprintCells(d)) occupied.add(cell.x + ',' + cell.y);
-    }
-    const path = CrucibleSpatial.findPath(
-      { x: c.x, y: c.y },
-      { x: target.x, y: target.y },
-      map,
-      { maxSteps, stopWhenAdjacent: target, occupied, sizeCells: c.sizeCells }
-    );
+    const path = CrucibleSpatial.findPath(c, target, map,
+      moveOpts(c, combatants, maxSteps, { stopWhenAdjacent: target, reach: reach || 1 }));
     return executePath(c, path, reason, combatants, rng, events, round);
   }
 
@@ -1539,22 +1646,23 @@
   // exactly on the shooting cell, not one short of it).
   function executePath(c, path, reason, combatants, rng, events, round) {
     if (!path || path.length === 0) return 0;
-    const from = { x: c.x, y: c.y };
+    const from = at(c);
     const stepped = [];
+    let spent = 0;
     for (const cell of path) {
-      const prev = { x: c.x, y: c.y };
+      const z = typeof cell.z === 'number' ? cell.z : (c.z || 0);
       // OoA detection: any enemy adjacent before step, not after.
       // v3.3 Disengage: a disengaged mover provokes no opportunity attacks
-      // this turn — skip the entire enemy scan.
-      if (!c.disengagedThisTurn) {
+      // this turn — skip the entire enemy scan. Flyby never provokes in flight.
+      if (!c.disengagedThisTurn && !(c.flyby && canFlyNow(c))) {
         for (const d of combatants) {
           if (d.side === c.side || d.dead || d.downed) continue;
           if (!d.reactionAvailableThisRound) continue;
           const reach = d.naturalReach || 1;
           // Footprint-aware: measure the defender against the mover's whole
           // footprint at the previous and current anchor.
-          const dPrev = CrucibleSpatial.combatDistance(d, { x: prev.x, y: prev.y, sizeCells: c.sizeCells });
-          const dCur  = CrucibleSpatial.combatDistance(d, { x: cell.x, y: cell.y, sizeCells: c.sizeCells });
+          const dPrev = CrucibleSpatial.combatDistance(d, c);
+          const dCur  = CrucibleSpatial.combatDistance(d, { x: cell.x, y: cell.y, z, sizeCells: c.sizeCells });
           if (dPrev > 0 && dPrev <= reach && dCur > reach) {
             resolveOpportunityAttack(d, c, rng, events, round, combatants);
             d.reactionAvailableThisRound = false;
@@ -1565,15 +1673,17 @@
       if (c.dead || c.downed) break;
       c.x = cell.x;
       c.y = cell.y;
+      c.z = z;
+      spent += cell.cost || 1;
       stepped.push(cell);
     }
     if (stepped.length > 0) {
       events.push({
         type: 'move', round, who: c.id, name: c.name,
-        from, to: { x: c.x, y: c.y }, path: stepped, reason: reason || 'engage',
+        from, to: at(c), path: stepped, reason: reason || 'engage',
       });
     }
-    return stepped.length;
+    return spent;
   }
 
   // ─────────── Advantage / auto-fail on saving throws ───────────
@@ -1688,54 +1798,88 @@
     return { totalDmg };
   }
 
-  // ─────────── v2 spatial: resolve an AoE action ───────────
-  // For sphere/cube/cone/line actions, enumerate viable cast points, score each
-  // by expected damage on enemies minus friendly-fire on allies, then run the
-  // save pipeline per affected target. Damage is applied by resolveSave
-  // internally — we don't re-apply here. Emits one 'aoe' event summarizing the
-  // shape, center, and per-target outcome (alongside the per-target 'save'
-  // events resolveSave pushes).
-  function resolveAoE(c, action, combatants, map, rng, events, round) {
+  // ─────────── Areas of effect ───────────
+  // Best place to aim an area right now: the most enemies caught, less half
+  // for each ally. Returns { point, score, enemies, allies } or null when
+  // nothing is worth hitting. `at` tries it from another position.
+  function bestAim(c, action, combatants, map, at) {
     if (typeof CrucibleSpatial === 'undefined') return null;
     const Spatial = CrucibleSpatial;
-    const candidates = Spatial.enumerateCastPoints(c, action, map);
-    // v2 terrain: filter cast points to those with LOS from the caster.
-    // Cone/line cast points are anchored at the caster (origin = caster cell)
-    // so LOS to themselves is trivially true; this primarily prunes sphere/cube
-    // candidates that lie behind a wall.
-    const filteredCandidates = candidates.filter(p =>
-      Spatial.hasLineOfSight(map, { x: c.x, y: c.y }, { x: p.x, y: p.y })
-    );
-    const ev = Spatial.expectedDamage(action);
+    const from = { x: c.x, y: c.y, z: c.z || 0, sizeCells: c.sizeCells || 1, ...(at || {}) };
+    const standing = combatants.filter(t => t !== c && !t.dead && !t.downed && typeof t.x === 'number');
+    const foes = standing.filter(t => t.side !== c.side);
+    if (!foes.length) return null;
+    const ev = Spatial.expectedDamage(action) || 1;     // condition-only effects still count
     let best = null;
-    for (const point of filteredCandidates) {
-      let cells;
-      switch (action.shape) {
-        case 'sphere': cells = Spatial.sphereCells(point, action.size); break;
-        case 'cube':   cells = Spatial.cubeCells(point, action.size); break;
-        case 'cone':   cells = Spatial.coneCells(point, point.dir, action.size); break;
-        case 'line':   cells = Spatial.lineCells(point, point.dir, action.size); break;
-        default: return null;
-      }
-      const hit = Spatial.combatantsAt(cells, combatants);
+    for (const point of Spatial.enumerateCastPoints(from, action, map, foes)) {
+      const hit = standing.filter(t => Spatial.areaHits(action, point, t));
       const enemies = hit.filter(t => t.side !== c.side);
-      const allies  = hit.filter(t => t.side === c.side && t !== c);
+      if (!enemies.length) continue;
+      const allies = action.enemiesOnly ? [] : hit.filter(t => t.side === c.side);
       const score = enemies.length * ev - allies.length * ev * 0.5;
-      if (!best || score > best.score) best = { point, cells, score, enemies, allies };
+      if (score <= 0 || (best && score <= best.score)) continue;
+      // You can't aim at a point you can't see.
+      if (!point.from && !Spatial.hasLineOfSight(map, from, point)) continue;
+      // Nor bother with foes a wall or ledge shields completely.
+      if (!enemies.some(t => Spatial.hasLineOfSight(map, point.from || point, t))) continue;
+      best = { point, score, enemies, allies };
     }
-    if (!best || best.score <= 0) return null;
+    return best;
+  }
+
+  // Move so the area is worth using, if a better spot lies on the way to the
+  // nearest enemy. Returns the aim from wherever c ends up.
+  function positionForAoE(c, action, combatants, map, rng, events, round) {
+    let shot = bestAim(c, action, combatants, map);
+    // Point-and-shoot areas fire from where they stand; breath and auras look
+    // for a spot that catches more.
+    if (shot && (action.range > 0 || c.side === 'pc')) return shot;
+    if (!(c.movementBudgetThisTurn > 0)) return shot;
+    const foe = nearestEnemy(c, combatants);
+    if (!foe) return shot;
+    const path = CrucibleSpatial.findPath(c, foe, map,
+      moveOpts(c, combatants, c.movementBudgetThisTurn, { stopWhenAdjacent: foe }));
+    let stop = -1, top = shot ? shot.score : 0;
+    path.forEach((cell, i) => {
+      const s = bestAim(c, action, combatants, map, { x: cell.x, y: cell.y, z: typeof cell.z === 'number' ? cell.z : (c.z || 0) });
+      if (s && s.score > top) { top = s.score; stop = i; }
+    });
+    if (stop < 0) return shot;
+    const spent = executePath(c, path.slice(0, stop + 1), 'engage', combatants, rng, events, round);
+    c.movementBudgetThisTurn = Math.max(0, c.movementBudgetThisTurn - spent);
+    return (c.dead || c.downed) ? null : bestAim(c, action, combatants, map);
+  }
+
+  function nearestEnemy(c, combatants) {
+    let near = null, d = Infinity;
+    for (const e of aliveEnemies(c, combatants)) {
+      const k = CrucibleSpatial.combatDistance(c, e);
+      if (k < d) { d = k; near = e; }
+    }
+    return near;
+  }
+
+  // For sphere/cube/cylinder/cone/line/emanation actions: aim where it does
+  // most good, then run the save pipeline per affected target. Damage is
+  // applied by resolveSave internally — we don't re-apply here. Emits one
+  // 'aoe' event summarizing the shape, center, and per-target outcome
+  // (alongside the per-target 'save' events resolveSave pushes).
+  function resolveAoE(c, action, combatants, map, rng, events, round, aim) {
+    const best = aim || bestAim(c, action, combatants, map);
+    if (!best) return null;
     const targets = [];
     const allHit = best.enemies.concat(best.allies);
     const dmgType = (action.damageOnFail && action.damageOnFail[0] && action.damageOnFail[0].type)
                  || (action.damage && action.damage.type)
                  || 'untyped';
+    best.totalDmg = 0; best.kills = 0;
     for (const t of allHit) {
       // resolveSave applies damage internally and pushes a per-target 'save'
       // event into `events`. Snapshot length before so we can find this
       // target's save event for the `saved` flag.
       const evBefore = events.length;
       // v4.0: cover is measured from the AoE's cast point, not the caster.
-      const saveResult = resolveSave(c, [t], action, rng, events, round, combatants, best.point);
+      const saveResult = resolveSave(c, [t], action, rng, events, round, combatants, best.point.from || best.point);
       const tDmg = (saveResult && saveResult.totalDmg) || 0;
       let saved = false;
       for (let i = evBefore; i < events.length; i++) {
@@ -1744,17 +1888,18 @@
           saved = !!ev.passed; break;
         }
       }
-      targets.push({
-        id: t.id, name: t.name, pos: { x: t.x, y: t.y },
-        dmg: tDmg, dmgType,
-        saved,
-      });
+      if (t.side !== c.side) { best.totalDmg += tDmg; if (t.dead || t.downed) best.kills++; }
+      targets.push({ id: t.id, name: t.name, pos: at(t), dmg: tDmg, dmgType, saved });
     }
+    best.cells = CrucibleSpatial.areaCells(action, best.point, map);
     events.push({
       type: 'aoe', round, source: c.id, action: action.sourceActionName || action.name,
-      shape: action.shape, center: { x: best.point.x, y: best.point.y },
+      shape: action.shape, center: at(best.point),
       direction: best.point.dir || null,
       size: action.size,
+      ...(action.width ? { width: action.width } : {}),
+      ...(action.height ? { height: action.height } : {}),
+      ...(best.point.from ? { from: best.point.from } : {}),
       cellsCovered: best.cells,
       targets,
     });
@@ -1924,7 +2069,10 @@
         }
         // Save sub-actions inside a multiattack are rare; resolve if encountered.
         else if (sub.kind === 'save') {
-          resolveSave(me, [tgt], sub, rng, events, round, all);
+          const use = rollMenu(sub, rng);
+          if (use.kind !== 'save') continue;
+          if (use.shape && use.shape !== 'single' && me._mapRef) resolveAoE(me, use, all, me._mapRef, rng, events, round);
+          else resolveSave(me, [tgt], use, rng, events, round, all);
         }
       }
     }
@@ -1976,18 +2124,6 @@
     return list.find(a => a.kind === 'buff' && isAvailable(c, a)) || null;
   }
 
-  // v3.4: set of "x,y" cells occupied by living combatants (excluding one).
-  // v3.8: includes every cell of each combatant's N×N footprint.
-  function occupiedSet(all, exclude) {
-    const s = new Set();
-    for (const d of all) {
-      if (d === exclude || d.dead || d.downed) continue;
-      if (typeof d.x !== 'number') continue;
-      for (const cell of CrucibleSpatial.footprintCells(d)) s.add(cell.x + ',' + cell.y);
-    }
-    return s;
-  }
-
   // v3.4: decide whether this turn's ACTION should be something other than the
   // default attack. Returns null (proceed with the normal attack flow) or a
   // plan object { kind, ...args, reason } that the turn loop executes. Rules
@@ -2007,10 +2143,8 @@
     // 1. Disengage + retreat: ranged/caster/support pinned in melee.
     if ((role === 'archer' || role === 'caster' || role === 'support')
         && adjacentEnemies.length >= 1) {
-      const occupied = occupiedSet(all, c);
-      const retreat = CrucibleSpatial.findRetreatCell(
-        { x: c.x, y: c.y }, enemies, map,
-        { maxSteps: c.movementBudgetThisTurn, occupied, sizeCells: c.sizeCells });
+      const retreat = CrucibleSpatial.findRetreatCell(c, enemies, map,
+        moveOpts(c, all, c.movementBudgetThisTurn));
       if (retreat && retreat.minEnemyDist >= 2) {
         return { kind: 'disengage-retreat', path: retreat.path,
                  reason: role + ' pinned by ' + adjacentEnemies.length + ' melee' };
@@ -2025,6 +2159,13 @@
                reason: 'frontline at ' + Math.round(hpFrac * 100) + '% HP vs ' + adjacentEnemies.length + ' melee' };
     }
 
+    // 2b. Someone standing with their back to a long drop: send them over it.
+    if (role === 'frontline') {
+      const edge = adjacentEnemies.find(e => CrucibleSpatial.combatDistance(c, e) <= 1
+        && dropBehind(c, e, map, all) >= 4);
+      if (edge) return { kind: 'shove', target: edge, mode: 'push', reason: 'push over the edge' };
+    }
+
     // 3. Shove-prone: frontline + an adjacent ally also in melee with the same
     //    target → prone gives the whole melee train advantage. Conservative:
     //    a target is proned by the party only ONCE per combat (tgt._shoveProneUsed)
@@ -2036,7 +2177,7 @@
       const allyAlsoAdjacent = all.some(a => a.side === c.side && a !== c
         && !a.dead && !a.downed
         && CrucibleSpatial.combatDistance(a, tgt) <= 1);
-      if (allyAlsoAdjacent && !tgt._shoveProneUsed && !tgt.conditions.has('prone')) {
+      if (allyAlsoAdjacent && canManhandle(c, tgt) && !tgt._shoveProneUsed && !tgt.conditions.has('prone')) {
         return { kind: 'shove', target: tgt, mode: 'prone',
                  reason: 'prone sets up ally advantage' };
       }
@@ -2122,6 +2263,74 @@
     }
   }
 
+  // ─────────── Turn-loop helpers for a 3D fight ───────────
+  // Set an action aside for the rest of the turn and hand the action back, so
+  // the next pass picks something else (or closes in if nothing is left).
+  function blockAction(c, action, chase) {
+    (c._blocked = c._blocked || new Set()).add(action.sourceActionName || action.name);
+    c._chase = chase || null;
+    c.actionsAvailable += 1;
+  }
+
+  // Nothing usable from here: spend the turn getting closer.
+  function closeIn(c, combatants, map, rng, events, round, tally, unreachable) {
+    const t = c._chase;
+    if (!t || t.dead || t.downed || typeof CrucibleSpatial === 'undefined') return;
+    c._chase = null;
+    if (t.flySpeed > 0 && CrucibleSpatial.isAirborne(map, t)) {
+      const plain = n => String(n).replace(/ #\d+$/, '');
+      unreachable.add(plain(c.name) + ' sometimes had nothing that could reach ' + plain(t.name) + ' in the air.');
+    }
+    if (c.movementBudgetThisTurn > 0) {
+      const spent = executeMove(c, t, c.movementBudgetThisTurn, 'engage', combatants, map, rng, events, round);
+      c.movementBudgetThisTurn = Math.max(0, c.movementBudgetThisTurn - spent);
+    }
+    if (c.dead || c.downed) return;
+    const dashed = executeMove(c, t, effectiveSpeed(c), 'dash', combatants, map, rng, events, round);
+    if (dashed > 0) {
+      events.push({ type: 'dash', round, who: c.id, name: c.name, cells: dashed });
+      tally(c.side, 'Dash', 'dash', false, 0, 0, 0, 0);
+    }
+  }
+
+  // Combatants a monster's targeting should consider.
+  function policyPool(c, all, map) {
+    if (typeof CrucibleSpatial === 'undefined' || c.flySpeed > 0) return all;
+    const aloft = aliveEnemies(c, all).filter(t => CrucibleSpatial.isAirborne(map, t));
+    if (!aloft.length || availableMonsterActions(c).some(a => a.kind !== 'multiattack' && actionRange(a) > 3)) return all;
+    const pool = all.filter(t => !aloft.includes(t) || !CrucibleSpatial.isBeyondReach(c, t, c.naturalReach || 1, map));
+    return aliveEnemies(c, pool).length ? pool : all;
+  }
+
+  // A breath weapon (or other limited area) that is ready beats Multiattack
+  // when it is expected to do more from here. Without this, any monster with
+  // Multiattack would never breathe.
+  function betterArea(c, multi, target, all, map, ctx) {
+    if (typeof CrucibleSpatial === 'undefined') return null;
+    const areas = availableMonsterActions(c).filter(a => a.kind === 'save' && a.shape && a.shape !== 'single'
+      && (a.recharge || a.usesPerDay != null));
+    if (!areas.length) return null;
+    let best = null, bestEv = actionEv(multi, target, ctx);
+    for (const a of areas) {
+      // Judge it from where c could stand: it may close in before using it.
+      const near = nearestEnemy(c, all);
+      if (!near) return null;
+      const gap = CrucibleSpatial.combatDistance(c, near);
+      const from = gap > 1 ? CrucibleSpatial.findPath(c, near, map,
+        moveOpts(c, all, c.movementBudgetThisTurn || 0, { stopWhenAdjacent: near })) : [];
+      const spots = [null];
+      if (from.length) spots.push(from[Math.floor((from.length - 1) / 2)], from[from.length - 1]);
+      for (const spot of spots) {
+        const aim = bestAim(c, a, all, map, spot ? { x: spot.x, y: spot.y, z: spot.z || 0 } : null);
+        if (!aim) continue;
+        const worth = t => actionEv({ ...a, aoeTargets: 1 }, t, ctx);
+        const ev = aim.enemies.reduce((n, t) => n + worth(t), 0) - aim.allies.reduce((n, t) => n + worth(t) / 2, 0);
+        if (ev > bestEv) { bestEv = ev; best = a; }
+      }
+    }
+    return best;
+  }
+
   // ─────────── runTrial — one fight ───────────
   // Returns { winner, rounds, partyHpRemaining, eventLog, perActionTally,
   //          partyDowned, partyDeathRounds, warnings }.
@@ -2145,15 +2354,18 @@
     const encounter = (party && party._encounter) || null;
     const map = (encounter && encounter.map) || { width: 20, height: 20, blocked: null };
     if (typeof CrucibleSpatial !== 'undefined') {
+      CrucibleSpatial.refreshMap(map);
       CrucibleSpatial.placeCombatants(combatants, map, encounter && encounter.placement);
       CrucibleSpatial.computeThreat(combatants);
     }
     for (const c of combatants) c._mapRef = map;
+    const unreachable = new Set();
     events.push({
       type: 'placement', round: 0, map,
       placements: combatants.map(c => ({
         id: c.id, name: c.name, side: c.side,
-        pos: { x: c.x, y: c.y },
+        pos: at(c),
+        flySpeed: c.flySpeed || 0,
         hp: c.hp, maxHp: c.maxHp, ac: c.ac, speed: c.speed,
         sizeCells: c.sizeCells || 1,
       })),
@@ -2210,6 +2422,8 @@
         // consumed (do NOT reset them here).
         c.dodging = false;
         c.disengagedThisTurn = false;
+        c._blocked = null; c._chase = null;
+        let shotFrom = null;      // { target, range } once c attacks from range this turn
         // v2 spatial: free movement budget refreshes each turn. Spending the
         // action on Dash later in the loop refills it with another effectiveSpeed.
         c.movementBudgetThisTurn = effectiveSpeed(c);
@@ -2269,7 +2483,9 @@
               livingEnemyCount: aliveEnemies(c, all).length,
               all,
             };
-            const tgt = policy.pickTarget(c, all, policyCtx);
+            // Ignore PCs hovering out of reach while there is anyone else to hit.
+            const inReach = policyPool(c, all, map);
+            const tgt = policy.pickTarget(c, inReach, policyCtx);
             // No target / no action → exit the action loop for this turn
             // (break instead of continue: re-picking next iteration would
             // produce the same null result and burn through the safety
@@ -2277,7 +2493,20 @@
             if (!tgt) break;
             targets = Array.isArray(tgt) ? tgt : [tgt];
             action = policy.pickAction(c, targets[0], policyCtx);
-            if (!action) break;
+            if (action && action.kind === 'multiattack') {
+              action = betterArea(c, action, targets[0], all, map, policyCtx) || action;
+            }
+            if (action && action.menu) {
+              const rolled = rollMenu(action, rng);
+              if (rolled.kind !== 'save') {
+                consumeUse(c, action);
+                events.push({ type: 'decision', round, who: c.id, name: c.name, choice: rolled.sourceActionName, reason: 'effect not simulated' });
+                continue;
+              }
+              consumeUse(c, action);
+              action = rolled;
+            }
+            if (!action) { closeIn(c, combatants, map, rng, events, round, tally, unreachable); break; }
             // v3.4: role-flavored maneuvers for monsters (thin pre-pass; the
             // role policy is otherwise untouched). Skirmisher disengage is
             // deferred — its hit-and-run policy already repositions. TODO v3.6+.
@@ -2288,10 +2517,8 @@
               // Artillery engaged in melee → retreat if there's an escape, else Dodge.
               if (monRole === 'artillery' && pcsAdj.length >= 1) {
                 const pcEnemies = all.filter(t => t.side === 'pc' && !t.dead && !t.downed);
-                const occ = occupiedSet(all, c);
-                const retreat = CrucibleSpatial.findRetreatCell(
-                  { x: c.x, y: c.y }, pcEnemies, map,
-                  { maxSteps: c.movementBudgetThisTurn, occupied: occ, sizeCells: c.sizeCells });
+                const retreat = CrucibleSpatial.findRetreatCell(c, pcEnemies, map,
+                  moveOpts(c, all, c.movementBudgetThisTurn));
                 if (retreat && retreat.minEnemyDist >= 2) {
                   events.push({ type: 'decision', round, who: c.id, name: c.name,
                                 choice: 'disengage-retreat', reason: 'artillery escaping melee' });
@@ -2305,10 +2532,18 @@
                 resolveDodge(c, events, round);
                 continue;
               }
-              // Brute: shove a PC into adjacent damaging terrain when available.
+              // Brute: shove a PC off a ledge, or into adjacent damaging terrain.
               if (monRole === 'brute' && pcsAdj.length >= 1) {
+                const overEdge = pcsAdj.find(t => dropBehind(c, t, map, all) >= 4);
+                if (overEdge) {
+                  events.push({ type: 'decision', round, who: c.id, name: c.name,
+                                choice: 'shove', reason: 'push over the edge' });
+                  resolveShove(c, overEdge, rng, events, round, map, combatants, 'push');
+                  settleFalls(combatants, map, rng, events, round);
+                  continue;
+                }
                 const tgtPc = pcsAdj[0];
-                const dx = Math.sign(tgtPc.x - c.x), dy = Math.sign(tgtPc.y - c.y);
+                const { dx, dy } = awayFrom(c, tgtPc);
                 const behind = CrucibleSpatial.terrainAt(map, tgtPc.x + dx, tgtPc.y + dy);
                 if (behind && behind.type === 'damaging') {
                   events.push({ type: 'decision', round, who: c.id, name: c.name,
@@ -2321,7 +2556,7 @@
           } else {
             // PC branch.
             action = pickAction(c);
-            if (!action) break;
+            if (!action) { closeIn(c, combatants, map, rng, events, round, tally, unreachable); break; }
             // v3.4 decision pre-pass: a maneuver may beat attacking.
             const plan = (typeof CrucibleSpatial !== 'undefined')
               ? chooseManeuver(c, all, tactics, map, rng) : null;
@@ -2340,6 +2575,7 @@
                 // Mark the target so no ally re-prones it later this combat.
                 if (plan.mode === 'prone') plan.target._shoveProneUsed = true;
                 const outcome = resolveShove(c, plan.target, rng, events, round, map, combatants, plan.mode);
+                settleFalls(combatants, map, rng, events, round);
                 tally(c.side, 'Shove', 'shove', outcome !== 'resisted', 0, 0, 0, 0);
               } else if (plan.kind === 'help') {
                 resolveHelp(c, plan.ally, events, round);
@@ -2361,6 +2597,15 @@
               const myActions = c.side === 'pc'
                 ? ((c.pm && c.pm.actions) || []).map(a => ({ ...a, sourceActionName: a.sourceActionName || a.name }))
                 : ((c.monster && c.monster.parsedActions) || []);
+              // Nothing this action can do about a flier overhead: try another
+              // action instead, and note it if there is none.
+              const stretch = action.kind === 'multiattack' ? multiattackRange(action, myActions)
+                : (action.kind === 'save' ? actionRange(action) : effectiveAttackNeed(c, tgtCandidate, action));
+              if (stretch <= 3 && !(actionIsThrown(action) && ammoRemaining(c, action) > 0)
+                  && CrucibleSpatial.isBeyondReach(c, tgtCandidate, stretch, map)) {
+                blockAction(c, action, tgtCandidate);
+                continue;
+              }
               // For multiattack we still gate on max sub-action range; LOS
               // matters per sub-attack and is handled inside resolveMultiattack
               // (via resolveAttackPc/Monster's range guard).
@@ -2369,14 +2614,14 @@
                 let dist = CrucibleSpatial.combatDistance(c, tgtCandidate);
                 if (dist > need && c.movementBudgetThisTurn > 0) {
                   const stepped = executeMove(c, tgtCandidate, c.movementBudgetThisTurn, 'engage',
-                    combatants, map, rng, events, round);
+                    combatants, map, rng, events, round, need);
                   c.movementBudgetThisTurn = Math.max(0, c.movementBudgetThisTurn - stepped);
                   if (c.dead || c.downed) continue;
                   dist = CrucibleSpatial.combatDistance(c, tgtCandidate);
                 }
                 if (dist > need) {
                   const dashed = executeMove(c, tgtCandidate, effectiveSpeed(c), 'dash',
-                    combatants, map, rng, events, round);
+                    combatants, map, rng, events, round, need);
                   if (dashed > 0) {
                     events.push({ type: 'dash', round, who: c.id, name: c.name, cells: dashed });
                     tally(c.side, 'Dash', 'dash', false, 0, 0, 0, 0);
@@ -2389,16 +2634,9 @@
                 // (Without this, a multiattacking archer whiffs into the wall.)
                 const rep = multiattackRepAction(action, myActions);
                 if (rep && !CrucibleSpatial.canAttackFrom(c, tgtCandidate, rep, map)) {
-                  const occupied = new Set();
-                  for (const d of combatants) {
-                    if (d === c || d.dead || d.downed) continue;
-                    if (typeof d.x !== 'number' || typeof d.y !== 'number') continue;
-                    for (const cell of CrucibleSpatial.footprintCells(d)) occupied.add(cell.x + ',' + cell.y);
-                  }
                   let result = c.movementBudgetThisTurn > 0
-                    ? CrucibleSpatial.findShootingCell(
-                        { x: c.x, y: c.y }, tgtCandidate, rep, map,
-                        { maxSteps: c.movementBudgetThisTurn, occupied, sizeCells: c.sizeCells })
+                    ? CrucibleSpatial.findShootingCell(c, tgtCandidate, rep, map,
+                        moveOpts(c, combatants, c.movementBudgetThisTurn))
                     : null;
                   if (result && result.path.length > 0) {
                     const stepped = executePath(c, result.path, 'engage',
@@ -2407,9 +2645,8 @@
                     if (c.dead || c.downed) continue;
                   }
                   if (!CrucibleSpatial.canAttackFrom(c, tgtCandidate, rep, map)) {
-                    const dashResult = CrucibleSpatial.findShootingCell(
-                      { x: c.x, y: c.y }, tgtCandidate, rep, map,
-                      { maxSteps: effectiveSpeed(c), occupied, sizeCells: c.sizeCells });
+                    const dashResult = CrucibleSpatial.findShootingCell(c, tgtCandidate, rep, map,
+                      moveOpts(c, combatants, effectiveSpeed(c)));
                     if (dashResult && dashResult.path.length > 0) {
                       const dashed = executePath(c, dashResult.path, 'dash',
                         combatants, rng, events, round);
@@ -2432,7 +2669,7 @@
                 let dist = CrucibleSpatial.combatDistance(c, tgtCandidate);
                 if (dist > meleeNeed && c.movementBudgetThisTurn > 0) {
                   const stepped = executeMove(c, tgtCandidate, c.movementBudgetThisTurn, 'engage',
-                    combatants, map, rng, events, round);
+                    combatants, map, rng, events, round, meleeNeed);
                   c.movementBudgetThisTurn = Math.max(0, c.movementBudgetThisTurn - stepped);
                   if (c.dead || c.downed) continue;
                   dist = CrucibleSpatial.combatDistance(c, tgtCandidate);
@@ -2448,7 +2685,7 @@
                   // Can't melee, can't/shouldn't throw (out of range or out of
                   // ammo) → Dash to close for a melee engage next turn.
                   const dashed = executeMove(c, tgtCandidate, effectiveSpeed(c), 'dash',
-                    combatants, map, rng, events, round);
+                    combatants, map, rng, events, round, meleeNeed);
                   if (dashed > 0) {
                     events.push({ type: 'dash', round, who: c.id, name: c.name, cells: dashed });
                     tally(c.side, 'Dash', 'dash', false, 0, 0, 0, 0);
@@ -2458,22 +2695,13 @@
               } else {
                 // Single-target attack: check both range AND LOS via canAttackFrom.
                 if (!CrucibleSpatial.canAttackFrom(c, tgtCandidate, action, map)) {
-                  // Build occupied-cell set so the reposition search doesn't
-                  // route through allies/enemies.
-                  const occupied = new Set();
-                  for (const d of combatants) {
-                    if (d === c || d.dead || d.downed) continue;
-                    if (typeof d.x !== 'number' || typeof d.y !== 'number') continue;
-                    for (const cell of CrucibleSpatial.footprintCells(d)) occupied.add(cell.x + ',' + cell.y);
-                  }
                   // Step 1: try with free-move budget. findShootingCell
                   // returns a path that ends exactly on the shooting cell,
                   // so we walk it via executePath (not executeMove, which
                   // stops one cell short via stopWhenAdjacent).
                   let result = c.movementBudgetThisTurn > 0
-                    ? CrucibleSpatial.findShootingCell(
-                        { x: c.x, y: c.y }, tgtCandidate, action, map,
-                        { maxSteps: c.movementBudgetThisTurn, occupied, sizeCells: c.sizeCells })
+                    ? CrucibleSpatial.findShootingCell(c, tgtCandidate, action, map,
+                        moveOpts(c, combatants, c.movementBudgetThisTurn))
                     : null;
                   if (result && result.path.length > 0) {
                     const stepped = executePath(c, result.path, 'engage',
@@ -2483,9 +2711,8 @@
                   }
                   // Step 2: if STILL can't attack, try Dash.
                   if (!CrucibleSpatial.canAttackFrom(c, tgtCandidate, action, map)) {
-                    const dashResult = CrucibleSpatial.findShootingCell(
-                      { x: c.x, y: c.y }, tgtCandidate, action, map,
-                      { maxSteps: effectiveSpeed(c), occupied, sizeCells: c.sizeCells });
+                    const dashResult = CrucibleSpatial.findShootingCell(c, tgtCandidate, action, map,
+                      moveOpts(c, combatants, effectiveSpeed(c)));
                     if (dashResult && dashResult.path.length > 0) {
                       const dashed = executePath(c, dashResult.path, 'dash',
                         combatants, rng, events, round);
@@ -2506,10 +2733,21 @@
           // the spatial resolver, which picks the best cast point.
           if (action && action.shape && action.shape !== 'single'
               && typeof CrucibleSpatial !== 'undefined') {
+            const aim = positionForAoE(c, action, combatants, map, rng, events, round);
+            if (c.dead || c.downed) continue;
+            if (!aim) { blockAction(c, action, nearestEnemy(c, combatants)); continue; }   // save it
             consumeUse(c, action);
-            resolveAoE(c, action, combatants, map, rng, events, round);
-            tally(c.side, action.sourceActionName || action.name, 'aoe', false, 0, 0, 0, 0);
+            const area = resolveAoE(c, action, combatants, map, rng, events, round, aim);
+            settleFalls(combatants, map, rng, events, round);
+            shotFrom = { target: aim.enemies[0], range: Math.max(4, action.range || 0) };
+            tally(c.side, action.sourceActionName || action.name, 'aoe',
+                  area.totalDmg > 0, area.totalDmg, 0, area.kills, 0);
             continue;
+          }
+          if (action.kind === 'attack' || action.kind === 'multiattack') {
+            const foe = (c.side === 'monster' && targets && targets[0]) || nearestEnemy(c, combatants);
+            const far = action.kind === 'attack' ? actionRange(action) : multiattackRange(action, myActions);
+            if (foe && far > 3) shotFrom = { target: foe, range: far };
           }
           if (action.kind === 'multiattack') {
             consumeUse(c, action);
@@ -2668,6 +2906,27 @@
           }
         }
         }
+        settleFalls(combatants, map, rng, events, round);
+        // Fliers that fight from range, or strike in passing, spend what is
+        // left of their movement getting out of melee reach.
+        if (canFlyNow(c) && c.movementBudgetThisTurn > 0 && typeof CrucibleSpatial !== 'undefined'
+            && (shotFrom || c.flyby)) {
+          const foes = aliveEnemies(c, combatants);
+          const provokes = !c.flyby && !c.disengagedThisTurn && foes.some(e => e.reactionAvailableThisRound
+            && CrucibleSpatial.combatDistance(c, e) <= (e.naturalReach || 1));
+          const safe = 1 + Math.max(3, ...foes.map(e => e.naturalReach || 1));
+          if (foes.length && !provokes && foes.some(e => CrucibleSpatial.combatDistance(c, e) < safe)) {
+            const watch = shotFrom && !shotFrom.target.dead && !shotFrom.target.downed ? shotFrom : null;
+            const up = CrucibleSpatial.findRetreatCell(c, foes, map, moveOpts(c, combatants, c.movementBudgetThisTurn, {
+              enough: safe, ...(watch ? { requireLosTo: watch.target, keepWithin: watch.range } : {}) }));
+            if (up && up.path.length) {
+              events.push({ type: 'decision', round, who: c.id, name: c.name,
+                            choice: 'fly clear', reason: 'stay out of melee reach' });
+              const spent = executePath(c, up.path, 'kite', combatants, rng, events, round);
+              c.movementBudgetThisTurn = Math.max(0, c.movementBudgetThisTurn - spent);
+            }
+          }
+        }
         // v3.4 kiting: ranged roles spend leftover movement opening distance
         // after their action. Only when it doesn't provoke: skip if any
         // adjacent enemy still has a reaction (stepping away would eat an OoA)
@@ -2684,9 +2943,8 @@
             if (enemies.length && !wouldProvoke) {
               const nearest = Math.min(...enemies.map(e => CrucibleSpatial.combatDistance(c, e)));
               if (nearest <= 3) {   // only bother when someone is closing in
-                const retreat = CrucibleSpatial.findRetreatCell(
-                  { x: c.x, y: c.y }, enemies, map,
-                  { maxSteps: c.movementBudgetThisTurn, occupied: occupiedSet(combatants, c), sizeCells: c.sizeCells });
+                const retreat = CrucibleSpatial.findRetreatCell(c, enemies, map,
+                  moveOpts(c, combatants, c.movementBudgetThisTurn));
                 if (retreat && retreat.path.length) {
                   events.push({ type: 'decision', round, who: c.id, name: c.name,
                                 choice: 'kite', reason: 'open distance (nearest ' + nearest + 'c)' });
@@ -2704,18 +2962,22 @@
         }
         // v2 terrain: damaging-cell trigger if combatant ends turn standing on it.
         if (typeof CrucibleSpatial !== 'undefined' && map && !c.dead && !c.downed) {
-          const t = CrucibleSpatial.terrainAt(map, c.x, c.y);
-          if (t && t.type === 'damaging') {
+          // Any part of its footprint in the hazard counts; the air above doesn't.
+          const spot = CrucibleSpatial.isAirborne(map, c) ? null : CrucibleSpatial.footprintCells(c)
+            .find(f => (CrucibleSpatial.terrainAt(map, f.x, f.y) || {}).type === 'damaging');
+          const t = spot && CrucibleSpatial.terrainAt(map, spot.x, spot.y);
+          if (t) {
             const dmg = (t.dice ? rollDice(t.dice, rng) : 0) + (Number(t.mod) || 0);
             if (dmg > 0) {
               events.push({
                 type: 'terrain-damage', round, who: c.id, name: c.name,
-                cell: { x: c.x, y: c.y }, amount: dmg, dmgType: t.dmgType || 'untyped',
+                cell: { x: spot.x, y: spot.y }, amount: dmg, dmgType: t.dmgType || 'untyped',
               });
               applyDamage(c, dmg, t.dmgType || 'untyped', null, events, round, 'Terrain', 'damaging cell');
             }
           }
         }
+        settleFalls(combatants, map, rng, events, round);
         // End-of-turn end check.
         const pcsAlive = combatants.some(x => x.side === 'pc' && !x.downed && !x.dead);
         const monAlive = combatants.some(x => x.side === 'monster' && !x.dead);
@@ -2740,6 +3002,8 @@
       winner = pcHp > monHp ? 'pc' : 'monster';
       warnings.push('Trial hit 25-round cap.');
     }
+
+    warnings.push(...unreachable);
 
     // Per-PC outcomes.
     const partyView = combatants.filter(c => c.side === 'pc').map(c => ({
@@ -2957,6 +3221,9 @@
     resolvePcRole, chooseManeuver,
     // v3.5 custom action builder: riders, forced movement, buffs
     applyAttackRider, pushTarget, resolveBuff,
+    // 3D: flight, falling, size limits, aimed areas
+    monsterMovement, sizeRank, canManhandle, canFlyNow, moveOpts, settleFalls, dropBehind,
+    bestAim, positionForAoE, betterArea,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = Crucible;

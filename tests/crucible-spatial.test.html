@@ -970,6 +970,118 @@ test('canAttackFrom: uses footprint edge distance for a Large attacker', () => {
   assert(!CrucibleSpatial.canAttackFrom(large, { x:3, y:0, sizeCells:1 }, meleeAction, map),
     'Large should NOT reach a Medium two cells off its edge');
 });
+
+// ═══════════════════ 3D: elevation, flight, climbing, areas ═══════════════════
+group('3D');
+const S = CrucibleSpatial;
+function land(w, h, f, extra) {
+  return { width: w, height: h, elevation: Array.from({ length: h }, (_, y) => Array.from({ length: w }, (_, x) => f(x, y))), ...extra };
+}
+const cliffMap = () => land(10, 10, (x, y) => (y >= 5 ? 4 : 0));   // 20 ft face between rows 4 and 5
+
+test('distance counts height, body to body', () => {
+  assertEq(S.combatDistance({ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 1 }), 1, 'one step up is adjacent');
+  assertEq(S.combatDistance({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 3 }), 3, '15 ft overhead');
+  assertEq(S.combatDistance({ x: 0, y: 0, z: 0, sizeCells: 2 }, { x: 0, y: 0, z: 3 }), 2, 'a Large body is 10 ft tall');
+});
+test('ground under a big creature is its highest cell', () => {
+  const m = land(6, 6, x => (x === 2 ? 3 : 0));
+  assertEq([S.groundUnder(m, 1, 0, 1), S.groundUnder(m, 1, 0, 2)], [0, 3]);
+});
+test('walking: up a slope costs 1 extra, down nothing', () => {
+  const m = land(6, 1, x => Math.min(2, x));
+  assertEq(S.pathCost(S.findPath({ x: 0, y: 0 }, { x: 2, y: 0 }, m)), 4);
+  assertEq(S.pathCost(S.findPath({ x: 2, y: 0 }, { x: 0, y: 0 }, m)), 2);
+  assertEq(S.pathCost(S.findPath({ x: 0, y: 0 }, { x: 2, y: 0 }, m, { climb: true })), 2, 'a climb speed makes slopes free');
+});
+test('a sheer face is climbed, over several turns if need be', () => {
+  const m = cliffMap(), start = { x: 3, y: 4, z: 0 };
+  const whole = S.findPath(start, { x: 3, y: 5 }, m);
+  assertEq(whole[whole.length - 1].z, 4);
+  assertEq(S.pathCost(whole), 8, '15 ft up at 2 per 5 ft, then the last step up');
+  const turn = S.findPath(start, { x: 3, y: 5 }, m, { maxSteps: 6 });
+  const end = turn[turn.length - 1];
+  assertEq([S.pathCost(turn), end.z > 0, S.canCling(m, end.x, end.y, end.z, 1)], [6, true, true], 'stops part-way, holding on');
+  assertEq(S.pathCost(S.findPath(start, { x: 3, y: 5 }, m, { climb: true })), 4, 'half price with a climb speed');
+});
+test('a ramp beats the cliff when it is quicker', () => {
+  const m = land(10, 10, (x, y) => (y >= 5 ? 4 : x === 5 && y >= 2 ? y - 1 : 0));
+  const p = S.findPath({ x: 5, y: 0 }, { x: 5, y: 6 }, m);
+  assertEq([S.pathCost(p), p.some(c => c.x === 5 && c.y === 4)], [10, true], 'up the ramp: 10, against 14 up the face');
+});
+test('fliers cross cliffs and pits at 1 per cell, any direction', () => {
+  const m = cliffMap();
+  const p = S.findPath({ x: 3, y: 1, z: 0 }, { x: 3, y: 8, z: 4 }, m, { fly: true });
+  assertEq(S.pathCost(p), 7);
+  assertEq(p.every(c => c.z >= S.groundAt(m, c.x, c.y)), true, 'never through the ground');
+});
+test('level flight stays level', () => {
+  const m = land(12, 3, () => 0);
+  assert(S.findPath({ x: 0, y: 1, z: 5 }, { x: 11, y: 1, z: 5 }, m, { fly: true }).every(c => c.z === 5));
+});
+test('a ceiling limits flight', () => {
+  const m = land(8, 8, () => 0, { ceiling: 3 });
+  assertEq(S.findPath({ x: 0, y: 0, z: 0 }, { x: 4, y: 4, z: 5 }, m, { fly: true, maxSteps: 20 }).every(c => c.z <= 2), true);
+});
+test('bodies block only the levels they fill', () => {
+  const occ = S.occupancy([{ x: 2, y: 0, z: 0, sizeCells: 1 }], null);
+  assertEq([occ.hits(2, 0, 0, 1), occ.hits(2, 0, 1, 1)], [true, false]);
+});
+test('a ledge hides what stands well back from it', () => {
+  const m = cliffMap();
+  assertEq(S.hasLineOfSight(m, { x: 3, y: 4, z: 0 }, { x: 3, y: 9, z: 4 }), false, 'from the foot of the cliff');
+  assertEq(S.hasLineOfSight(m, { x: 3, y: 4, z: 0 }, { x: 3, y: 5, z: 4 }), true, 'someone at the very edge');
+  assertEq(S.hasLineOfSight(m, { x: 3, y: 4, z: 6 }, { x: 3, y: 9, z: 4 }), true, 'a flier sees over it');
+});
+test('partly hidden by the ground gives cover', () => {
+  const m = land(12, 1, x => (x === 5 ? 1 : 0));
+  const c = S.coverBetween(m, { x: 0, y: 0, z: 0 }, { x: 8, y: 0, z: 0 }, []);
+  assert(c === 'total' || c === 'three-quarters' || c === 'half', 'a 5-ft rise is in the way: ' + c);
+  assertEq(S.coverBetween(m, { x: 0, y: 0, z: 6 }, { x: 8, y: 0, z: 0 }, []), null, 'not from above');
+});
+test('shooting down clears a low wall and an ally', () => {
+  const terrain = [Array(10).fill(null)]; terrain[0][5] = { type: 'cover-half' };
+  const m = land(10, 1, () => 0, { terrain });
+  const foe = { x: 7, y: 0, z: 0 }, pal = { x: 5, y: 0, z: 0 };
+  assertEq(S.coverBetween(m, { x: 2, y: 0, z: 0 }, foe, []), 'half');
+  assertEq(S.coverBetween(m, { x: 2, y: 0, z: 5 }, foe, [pal]), null);
+});
+test('area shapes are volumes', () => {
+  const at = (x, y, z, n) => ({ x, y, z, sizeCells: n || 1 });
+  const ball = { shape: 'sphere', size: 2 }, p = { x: 5, y: 5, z: 0 };
+  assertEq([S.areaHits(ball, p, at(5, 5, 2)), S.areaHits(ball, p, at(5, 5, 3))], [true, false], 'sphere reaches 10 ft up');
+  assertEq(S.areaHits(ball, p, at(2, 5, 0, 2)), true, 'any part of a Large creature counts');
+  const tall = { shape: 'cylinder', size: 1, height: 8 };
+  assertEq([S.areaHits(tall, p, at(5, 6, 7)), S.areaHits(tall, p, at(5, 6, 8))], [true, false]);
+  const aura = { shape: 'emanation', size: 2 }, me = at(0, 0, 0, 3);
+  assertEq([S.areaHits(aura, { from: me }, at(4, 0, 0)), S.areaHits(aura, { from: me }, at(5, 0, 0))], [true, false], 'measured from the body');
+});
+test('a cone can point down from the air and misses what is beside it', () => {
+  const me = { x: 5, y: 5, z: 6, sizeCells: 1 }, cone = { shape: 'cone', size: 8 };
+  const down = { ...me, from: me, dir: { dx: 0, dy: 0, dz: -1 } };
+  assertEq(S.areaHits(cone, down, { x: 5, y: 5, z: 0 }), true);
+  assertEq(S.areaHits(cone, down, { x: 7, y: 5, z: 0 }), true, 'it has spread by then');
+  assertEq(S.areaHits(cone, down, { x: 7, y: 5, z: 5 }), false, 'but not up here');
+  assertEq(S.areaHits(cone, down, { x: 5, y: 5, z: 9 }), false, 'nothing behind it');
+});
+test('a flier with room climbs out of reach rather than fleeing across the map', () => {
+  const m = land(20, 20, () => 0);
+  const r = S.findRetreatCell({ x: 10, y: 10, z: 0 }, [{ x: 10, y: 11, z: 0 }], m, { fly: true, maxSteps: 12, enough: 4 });
+  assertEq([r.minEnemyDist, r.path.length <= 6], [4, true]);
+});
+test('beyond reach: only for wings, only when too high', () => {
+  const m = land(10, 10, () => 0), me = { x: 1, y: 1, z: 0 };
+  const foe = z => ({ x: 5, y: 5, z, flySpeed: 8 });
+  assertEq([S.isBeyondReach(me, foe(1), 1, m), S.isBeyondReach(me, foe(4), 1, m), S.isBeyondReach(me, { ...foe(4), flySpeed: 0 }, 1, m),
+            S.isBeyondReach({ ...me, flySpeed: 6 }, foe(4), 1, m)], [false, true, false, false]);
+});
+test('landscapes have the right size and whole-number levels', () => {
+  for (const k of ['flat', 'hill', 'cliff', 'ravine', 'tower', 'terraces']) {
+    const e = S.landscape(k, 17, 9);
+    assertEq([e.length, e.every(r => r.length === 17 && r.every(Number.isInteger))], [9, true], k);
+    assertEq(e.some(r => r.some(Boolean)), k !== 'flat', k);
+  }
+});
 </script>
 </body>
 </html>

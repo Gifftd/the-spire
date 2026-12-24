@@ -213,6 +213,16 @@
         if (typeof e.map.height !== 'number' || e.map.height < 1) push('map.height', 'must be a positive number');
         if (e.map.width > 200 || e.map.height > 200) push('map', 'dimensions exceed 200×200 hard cap');
 
+        // Optional ground levels, in 5-ft steps, and ceiling height.
+        if (e.map.elevation !== undefined && e.map.elevation !== null) {
+          const ok = Array.isArray(e.map.elevation) && e.map.elevation.length === e.map.height
+            && e.map.elevation.every(r => Array.isArray(r) && r.length === e.map.width
+              && r.every(v => Number.isInteger(v) && Math.abs(v) <= 40));
+          if (!ok) push('map.elevation', 'must be ' + e.map.height + ' rows of ' + e.map.width + ' whole numbers between -40 and 40');
+        }
+        if (e.map.ceiling != null && !(typeof e.map.ceiling === 'number' && e.map.ceiling >= 0)) {
+          push('map.ceiling', 'must be a number of cells, 0 for open sky');
+        }
         // v2 terrain: optional map.terrain 2D array.
         if (e.map.terrain !== undefined && e.map.terrain !== null) {
           if (!Array.isArray(e.map.terrain) || e.map.terrain.length !== e.map.height) {

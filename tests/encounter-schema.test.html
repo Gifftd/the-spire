@@ -307,6 +307,15 @@
       assertEq(r.ok, false);
       assert(r.errors.some(x => /unknown terrain/.test(x.message || '')), 'unknown type flagged');
     });
+
+    test('validateEncounter: elevation must fit the map and be whole numbers', () => {
+      const e = EncounterSchema.newEncounter ? EncounterSchema.newEncounter() : {};
+      const bad = map => EncounterSchema.validateEncounter({ ...e, map }).errors.some(x => /elevation|ceiling/.test(x.field || x.path || x.message || ''));
+      assertEq(bad({ width: 2, height: 1, elevation: [[0, 4]] }), false);
+      assertEq(bad({ width: 2, height: 1, elevation: [[0]] }), true);
+      assertEq(bad({ width: 2, height: 1, elevation: [[0, 1.5]] }), true);
+      assertEq(bad({ width: 2, height: 1, ceiling: -1 }), true);
+    });
   </script>
 </body>
 </html>

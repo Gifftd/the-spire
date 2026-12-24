@@ -1,6 +1,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 //  crucible-viewer.js
-//  SVG event-sourced replay viewer for Crucible v2 tactical trials.
+//  Event-sourced replay viewer for Crucible trials: a flat SVG map, plus the
+//  3D board from crucible-viewer3d.js when that is loaded and supported.
 //
 //  Public surface:
 //    CrucibleViewer.mount(rootEl, trialResult)     — render board + controls
@@ -46,7 +47,8 @@
     }
     const combatants = placementEvent.placements.map(p => ({
       id: p.id, name: p.name, side: p.side,
-      x: p.pos.x, y: p.pos.y,
+      x: p.pos.x, y: p.pos.y, z: p.pos.z || 0,
+      flySpeed: p.flySpeed || 0,
       hp: p.hp, maxHp: p.maxHp, ac: p.ac, speed: p.speed,
       // v3.8: grid footprint (cells per side) for size-scaled token rendering.
       sizeCells: p.sizeCells || 1,
@@ -60,6 +62,15 @@
   }
   CrucibleViewer.initialState = initialState;
 
+  function moveTo(c, to) { if (c && to) { c.x = to.x; c.y = to.y; c.z = to.z || 0; } }
+
+  // Shade for a ground level on the flat map: darker below 0, warmer above.
+  function levelFill(g) {
+    if (!g) return '';
+    return g < 0 ? `rgba(6, 12, 20, ${Math.min(0.85, 0.25 - g * 0.12)})` : `rgba(214, 186, 128, ${Math.min(0.62, 0.08 + g * 0.07)})`;
+  }
+  CrucibleViewer.levelFill = levelFill;
+
   function applyEvent(state, ev) {
     if (!ev) return;
     state.lastMove = null;
@@ -67,8 +78,23 @@
     switch (ev.type) {
       case 'move': {
         const c = state.combatants.find(cc => cc.id === ev.who);
-        if (c) { c.x = ev.to.x; c.y = ev.to.y; }
+        moveTo(c, ev.to);
         state.lastMove = ev;
+        break;
+      }
+      case 'fall': {
+        const c = state.combatants.find(cc => cc.id === ev.who);
+        moveTo(c, ev.to);                      // its damage has its own event
+        if (c && c.conditions && ev.amount > 0) c.conditions.add('prone');
+        break;
+      }
+      case 'save': {
+        // Area and save damage is only reported here, not as 'damage' events.
+        const c = state.combatants.find(cc => cc.name === ev.target);
+        if (c && ev.damageDealt > 0) {
+          c.hp = Math.max(0, c.hp - ev.damageDealt);
+          if (c.hp === 0) { if (c.side === 'pc') c.downed = true; else c.dead = true; }
+        }
         break;
       }
       case 'damage': {
@@ -99,15 +125,10 @@
         state.lastAoE = ev;
         break;
       }
-      case 'terrain-damage': {
-        const c = state.combatants.find(cc => cc.id === ev.who);
-        if (c) c.hp = Math.max(0, c.hp - (ev.amount || 0));
-        break;
-      }
       case 'shove': {
         const t = state.combatants.find(cc => cc.id === ev.target);
         if (t) {
-          if (ev.outcome === 'pushed' && ev.to) { t.x = ev.to.x; t.y = ev.to.y; }
+          if (ev.outcome === 'pushed' && ev.to) moveTo(t, ev.to);
           else if (ev.outcome === 'prone' && t.conditions) t.conditions.add('prone');
         }
         break;
@@ -115,7 +136,7 @@
       case 'push': {
         if (ev.to) {
           const t = state.combatants.find(cc => cc.id === ev.target);
-          if (t) { t.x = ev.to.x; t.y = ev.to.y; }
+          moveTo(t, ev.to);
         }
         break;
       }
@@ -142,7 +163,8 @@
         if (c && c.conditions) c.conditions.delete('prone');
         break;
       }
-      // attack/save/feature events don't change state — they're informational.
+      // attack/feature/terrain-damage events don't change state — they're
+      // informational (the HP loss follows in a 'damage' event).
       // Turn-scoped flags (dodging/hidden) have no turn-boundary events in the
       // stream, so the viewer doesn't track them. The v3.4 decision (AI trace)
       // and buff events remain log-only.
@@ -194,6 +216,7 @@
         <text dy="0.35em" text-anchor="middle">${(c.name || '?').charAt(0)}</text>
         <rect class="hp-bar" x="${-r}" y="${-r - 6}" width="${2*r*hpFrac}" height="3" />
         ${glyphHtml}
+        ${c.z ? `<text class="token-height" y="${r + 8}">${c.z * 5} ft</text>` : ''}
       </g>`;
     }).join('');
     const gridLines = [];
@@ -204,6 +227,13 @@
       gridLines.push(`<line x1="0" y1="${i*CELL}" x2="${w}" y2="${i*CELL}" class="grid-line" />`);
     }
     const terrainHtml = [];
+    for (let y = 0; state.map.elevation && y < state.map.height; y++) {
+      for (let x = 0; x < state.map.width; x++) {
+        const g = Number((state.map.elevation[y] || [])[x]) || 0;
+        if (g) terrainHtml.push(`<g class="terrain-level" transform="translate(${x * CELL}, ${y * CELL})">
+          <rect width="${CELL}" height="${CELL}" style="fill:${levelFill(g)}" /><text x="2" y="8">${g * 5}</text></g>`);
+      }
+    }
     if (state.map.terrain) {
       for (let y = 0; y < state.map.height; y++) {
         const row = state.map.terrain[y] || [];
@@ -254,7 +284,8 @@
   }
   CrucibleViewer.renderSVG = renderSVG;
 
-  function mount(host, trial) {
+  // opts.view: '3d' | 'map' — overrides the remembered choice.
+  function mount(host, trial, opts) {
     const events = trial.events || [];
     const state = initialState(events[0] || null);
     const inst = {
@@ -263,6 +294,14 @@
       speedMs: 600,
       timer: null,
     };
+
+    const lib3d = global.CrucibleViewer3D;
+    const has3d = !!(lib3d && lib3d.supported());
+    let use3d = has3d, board3d = null;
+    try {
+      const want = (opts && opts.view) || localStorage.getItem('crucible-view');
+      if (want === 'map') use3d = false;
+    } catch (e) { /* private mode */ }
 
     // Build a tiny legend so the per-PC colors are decodable at a glance.
     const pcs = state.combatants.filter(c => c.side === 'pc');
@@ -276,11 +315,24 @@
       : '';
     host.innerHTML = `<div class="viewer-flex">
       <div class="viewer-left">
+        <div class="viewer-tools" ${has3d ? '' : 'hidden'}>
+          <button type="button" class="btn btn--sm vt-3d">3D view</button>
+          <button type="button" class="btn btn--sm vt-map">Flat map</button>
+          <span class="viewer-cam">
+            <button type="button" class="btn btn--sm" data-cam="left" aria-label="Turn left">⟲</button>
+            <button type="button" class="btn btn--sm" data-cam="right" aria-label="Turn right">⟳</button>
+            <button type="button" class="btn btn--sm" data-cam="in" aria-label="Zoom in">+</button>
+            <button type="button" class="btn btn--sm" data-cam="out" aria-label="Zoom out">−</button>
+            <button type="button" class="btn btn--sm" data-cam="reset">Reset view</button>
+          </span>
+          <button type="button" class="btn btn--sm vt-full">Full screen</button>
+        </div>
         <div class="viewer-board"></div>
+        <div class="viewer-hint" ${has3d ? '' : 'hidden'}>Drag to turn · Shift-drag to move · scroll to zoom</div>
         <div class="viewer-controls">
-          <button class="vc-back">◀</button>
-          <button class="vc-playpause">▶</button>
-          <button class="vc-forward">▶</button>
+          <button class="vc-back" aria-label="Previous event">⏮</button>
+          <button class="vc-playpause" aria-label="Play or pause">▶</button>
+          <button class="vc-forward" aria-label="Next event">⏭</button>
           <input type="range" min="0" max="${Math.max(0, events.length - 1)}" value="0" class="viewer-scrub" />
           <select class="viewer-speed">
             <option value="1200">0.5×</option>
@@ -301,20 +353,40 @@
     const ppBtn   = host.querySelector('.vc-playpause');
     const fwdBtn  = host.querySelector('.vc-forward');
 
-    function rerender() {
-      renderSVG(boardEl, state);
+    // ms: how long the 3D board may take to act out the event at the cursor.
+    function rerender(ms) {
+      boardEl.classList.toggle('is-3d', use3d);     // sizes the board, so before create()
+      if (use3d) {
+        if (!board3d) { try { board3d = lib3d.create(boardEl, state.map); } catch (e) { console.warn('3D view failed', e); } }
+        if (board3d) board3d.update(state, events[inst.cursor], ms || 0);
+        else use3d = false;
+      }
+      if (!use3d) renderSVG(boardEl, state);
+      boardEl.classList.toggle('is-3d', use3d);
+      host.querySelector('.viewer-cam').hidden = !use3d;
+      host.querySelector('.viewer-hint').hidden = !use3d;
+      host.querySelector('.vt-3d').classList.toggle('btn--primary', use3d);
+      host.querySelector('.vt-map').classList.toggle('btn--primary', !use3d);
       updateLog();
+    }
+    function show(in3d) {
+      if (in3d === use3d) return;
+      if (board3d) { board3d.destroy(); board3d = null; }
+      use3d = in3d;
+      try { localStorage.setItem('crucible-view', in3d ? '3d' : 'map'); } catch (e) { /* private mode */ }
+      rerender();
     }
     function setCursor(idx) {
       idx = Math.max(0, Math.min(events.length - 1, idx));
       if (idx === inst.cursor) return;
+      const next = idx === inst.cursor + 1;
       if (idx < inst.cursor) {
         Object.assign(state, initialState(events[0]));
       }
       const from = Math.max(1, idx < inst.cursor ? 1 : inst.cursor + 1);
       for (let i = from; i <= idx; i++) applyEvent(state, events[i]);
       inst.cursor = idx;
-      rerender();
+      rerender(next ? Math.min(inst.speedMs, 900) : 0);
     }
     inst.stepForward = () => setCursor(inst.cursor + 1);
     inst.stepBack    = () => setCursor(inst.cursor - 1);
@@ -322,12 +394,13 @@
     inst.play  = () => {
       if (inst.playing) return;
       inst.playing = true;
+      ppBtn.textContent = '⏸';
       inst.timer = setInterval(() => {
         if (inst.cursor >= events.length - 1) { inst.pause(); return; }
         inst.stepForward();
       }, inst.speedMs);
     };
-    inst.pause = () => { inst.playing = false; if (inst.timer) clearInterval(inst.timer); inst.timer = null; };
+    inst.pause = () => { inst.playing = false; ppBtn.textContent = '▶'; if (inst.timer) clearInterval(inst.timer); inst.timer = null; };
     inst.setSpeed = ms => { inst.speedMs = ms; if (inst.playing) { inst.pause(); inst.play(); } };
 
     backBtn.onclick = () => inst.stepBack();
@@ -335,6 +408,21 @@
     fwdBtn.onclick  = () => inst.stepForward();
     scrub.oninput   = e => inst.scrub(parseInt(e.target.value, 10));
     speed.onchange  = e => inst.setSpeed(parseInt(e.target.value, 10));
+    host.querySelector('.vt-3d').onclick = () => show(true);
+    host.querySelector('.vt-map').onclick = () => show(false);
+    host.querySelector('.vt-full').onclick = () => {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (host.requestFullscreen) host.requestFullscreen();
+    };
+    host.querySelector('.viewer-cam').onclick = e => {
+      const act = e.target.dataset && e.target.dataset.cam;
+      if (!act || !board3d) return;
+      if (act === 'reset') board3d.resetView();
+      else if (act === 'in' || act === 'out') board3d.zoom(act === 'in' ? 0.82 : 1.22);
+      else board3d.turn(act === 'left' ? -0.4 : 0.4);
+    };
+    // Stop playback and free the WebGL context when the replay is replaced.
+    inst.destroy = () => { inst.pause(); if (board3d) { board3d.destroy(); board3d = null; } };
 
     function updateLog() {
       const lines = events.slice(0, inst.cursor + 1).map((ev, i) =>
@@ -344,12 +432,22 @@
         el.onclick = () => inst.scrub(parseInt(el.dataset.idx, 10));
       });
       scrub.value = inst.cursor;
+      const here = logEl.querySelector('.log-active');
+      if (here) logEl.scrollTop = here.offsetTop - logEl.offsetTop - logEl.clientHeight / 2;
     }
+    const height = p => (p && p.z ? ' at ' + p.z * 5 + ' ft' : '');
+    const gait = ev => {
+      if (ev.reason === 'dash') return 'dashes';
+      const c = state.combatants.find(x => x.id === ev.who);
+      if (c && c.flySpeed > 0 && (ev.to.z || ev.from.z)) return 'flies';
+      return (ev.to.z || 0) >= (ev.from.z || 0) + 2 ? 'climbs' : 'walks';
+    };
     function escapeText(s) { return String(s).replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c])); }
     function formatEvent(ev) {
       switch (ev.type) {
         case 'placement': return 'Placement: ' + ev.placements.length + ' combatants on ' + ev.map.width + '×' + ev.map.height;
-        case 'move':      return 'R' + ev.round + ' · ' + ev.name + ' ' + (ev.reason === 'dash' ? 'dashes' : 'walks') + ' to (' + ev.to.x + ',' + ev.to.y + ')';
+        case 'move':      return 'R' + ev.round + ' · ' + ev.name + ' ' + gait(ev) + ' to (' + ev.to.x + ',' + ev.to.y + ')' + height(ev.to);
+        case 'fall':      return 'R' + ev.round + ' · ' + ev.name + ' falls ' + ev.cells * 5 + ' ft' + (ev.amount ? ' and takes ' + ev.amount : '');
         case 'dash':      return 'R' + ev.round + ' · ' + ev.name + ' uses Dash (+' + ev.cells + ' cells)';
         case 'attack':    return 'R' + ev.round + ' · ' + ev.actor +
           (ev.thrown ? ' throws ' + ev.action + ' at ' + ev.target
@@ -363,7 +461,8 @@
                                + (ev.cover === 'total' ? ' — blocked by total cover'
                                   : (ev.autoHit ? ' hits automatically' : ' save ' + (ev.passed ? 'passed' : 'failed'))
                                     + (ev.cover ? ' (' + (ev.cover === 'three-quarters' ? '¾' : '½') + ' cover)' : ''));
-        case 'aoe':       return 'R' + ev.round + ' · AoE ' + ev.shape + ' @ (' + ev.center.x + ',' + ev.center.y + ') hits ' + ev.targets.length;
+        case 'aoe':       return 'R' + ev.round + ' · ' + (ev.action || 'Area') + ' (' + ev.size * 5 + ' ft ' + ev.shape + ')' + height(ev.center) + ' hits '
+                               + (ev.targets.map(t => t.name).filter(Boolean).join(', ') || 'nobody');
         case 'opportunity-attack': return 'R' + ev.round + ' · OoA ' + ev.attackerName + ' on ' + ev.targetName + ' → ' + (ev.hit ? 'hit ' + ev.damageDealt : 'miss');
         case 'feature':   return 'R' + ev.round + ' · ⚡ ' + (ev.what || '');
         case 'terrain-damage': return 'R' + ev.round + ' · ' + ev.name + ' takes ' + ev.amount + ' ' + ev.dmgType + ' (terrain)';
@@ -371,8 +470,8 @@
         case 'disengage':  return 'R' + ev.round + ' · ' + ev.name + ' Disengages';
         case 'help':       return 'R' + ev.round + ' · ' + ev.name + ' Helps ' + ev.targetName;
         case 'hide':       return 'R' + ev.round + ' · ' + ev.name + (ev.success ? ' Hides (stealth ' + ev.roll + ' vs ' + ev.dc + ')' : ' fails to Hide' + (ev.reason === 'seen' ? ' (seen)' : ''));
-        case 'grapple':    return 'R' + ev.round + ' · ' + ev.name + (ev.success ? ' grapples ' : ' fails to grapple ') + ev.targetName;
-        case 'shove':      return 'R' + ev.round + ' · ' + ev.name + ' shoves ' + ev.targetName + ' → ' + ev.outcome;
+        case 'grapple':    return 'R' + ev.round + ' · ' + ev.name + (ev.success ? ' grapples ' : ' fails to grapple ') + ev.targetName + (ev.reason === 'too-big' ? ' (too big)' : '');
+        case 'shove':      return 'R' + ev.round + ' · ' + ev.name + ' shoves ' + ev.targetName + ' → ' + (ev.outcome === 'too-big' ? 'too big to move' : ev.outcome);
         case 'stand-up':   return 'R' + ev.round + ' · ' + ev.name + ' stands up';
         case 'decision':   return 'R' + ev.round + ' · 🧠 ' + ev.name + ': ' + ev.choice + (ev.reason ? ' — ' + ev.reason : '');
         case 'condition-ended': return 'R' + ev.round + ' · ' + ev.name + ' is no longer ' + ev.condition + (ev.reason ? ' (' + ev.reason + ')' : '');
