@@ -125,6 +125,19 @@
       return it;
     };
 
+    // Random-effect actions (eye rays): the action itself shows its text, and
+    // each option gets a button with its own save and damage.
+    const items = (group, arr) => list(arr).flatMap(a => {
+      const p = parsed.get(a.name), it = item(group, a);
+      if (!p || !Array.isArray(p.menu)) return [it];
+      it.kind = 'text'; it.dc = null;
+      return [it, ...p.menu.filter(o => o.kind === 'save').map(o => ({
+        key: it.key + ': ' + o.sourceActionName, group, name: o.sourceActionName, label: o.sourceActionName, body: '',
+        kind: 'save', cost: 1, limit: null, auto: !!o.autoHit, ability: o.saveAbility || 'dex', dc: o.saveDc || null,
+        damage: (o.damageOnFail || []).map(d => ({ ...d, when: '' })), half: !!o.halfOnSave, condition: o.condition || null,
+      }))];
+    });
+
     let legendaryMax = 0;
     const legendary = list(m.legendaryActions).filter(a => {
       const uses = a.name.match(/^legendary\s+actions?\b(?:\s+uses)?\s*:?\s*(\d+)?/i);
@@ -165,8 +178,8 @@
 
     return {
       groups: [
-        { key: 'action',    label: 'Actions',           items: list(m.actions).map(a => item('action', a)) },
-        { key: 'bonus',     label: 'Bonus actions',     items: list(m.bonusActions).map(a => item('bonus', a)) },
+        { key: 'action',    label: 'Actions',           items: items('action', m.actions) },
+        { key: 'bonus',     label: 'Bonus actions',     items: items('bonus', m.bonusActions) },
         { key: 'reaction',  label: 'Reactions',         items: list(m.reactions).map(a => item('reaction', a)) },
         { key: 'legendary', label: 'Legendary actions', items: legendary },
         { key: 'villain',   label: 'Villain actions',   items: villain },

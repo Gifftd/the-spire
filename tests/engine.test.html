@@ -3344,6 +3344,110 @@ test('Thrown weapon fired at range spends one ammo; out of ammo → melee-only',
   const r2 = Crucible.resolveAttackMonster(attacker, target, handaxe, Crucible.makeRng(2), e2, 2, [attacker, target]);
   assertEq(r2.hit, false, 'out-of-ammo thrown weapon cannot hit at range (melee-only)');
 });
+
+// ═══════════════════ 3D: flight, falling, size, aimed areas ═══════════════════
+function raised(f, extra) {
+  return { width: 20, height: 20, blocked: null,
+           elevation: Array.from({ length: 20 }, (_, y) => Array.from({ length: 20 }, (_, x) => f(x, y))), ...extra };
+}
+function body(id, side, x, y, z, more) {
+  return { id, side, name: id, x, y, z, hp: 50, maxHp: 50, ac: 10, sizeCells: 1, speed: 6, naturalReach: 1,
+           conditions: new Map(), damageTypesReceivedThisTurn: new Set(), damageTypesReceivedLastTurn: new Set(),
+           slotsLeft: {}, rechargeReady: {}, ammoLeft: {}, dead: false, downed: false, ...more };
+}
+const breath = { sourceActionName: 'Test Breath', kind: 'save', shape: 'cone', size: 6, saveAbility: 'dex', saveDc: 15,
+                 halfOnSave: true, damageOnFail: [{ dice: '10d6', mod: 0, type: 'fire' }], damageOnSave: [], recharge: { minRoll: 5 } };
+
+test('3D: flight, climbing and hover come from the speed block or its text', () => {
+  const a = Crucible.monsterMovement({ speed: { walk: 40, climb: 40, fly: 80 }, traits: [{ name: 'Flyby' }] });
+  assertEq([a.flySpeed, a.climbSpeed, a.hover, a.flyby], [16, 8, false, true]);
+  const b = Crucible.monsterMovement({ speedText: '5 ft., Fly 50 ft. (hover)' });
+  assertEq([b.flySpeed, b.hover], [10, true]);
+  assertEq(Crucible.monsterMovement({ speed: { walk: 30 }, traits: [{ name: 'Spider Climb' }] }).climbSpeed, 6);
+});
+test('3D: falling does 1d6 per 10 ft and knocks prone', () => {
+  const map = raised(() => 0), c = body('A', 'pc', 5, 5, 6), ev = [];
+  Crucible.settleFalls([c], map, () => 0.999, ev, 1);
+  assertEq([c.z, c.hp, c.conditions.has('prone')], [0, 32, true]);
+  const f = ev.find(e => e.type === 'fall');
+  assertEq([f.cells, f.amount], [6, 18]);
+});
+test('3D: a flier stays up until it is knocked prone; hovering ones never drop', () => {
+  const map = raised(() => 0), bird = body('B', 'monster', 5, 5, 4, { flySpeed: 12 }), eye = body('E', 'monster', 9, 9, 4, { flySpeed: 4, hover: true });
+  Crucible.settleFalls([bird, eye], map, () => 0.5, [], 1);
+  assertEq([bird.z, eye.z], [4, 4]);
+  bird.conditions.set('prone', 99); eye.conditions.set('prone', 99);
+  Crucible.settleFalls([bird, eye], map, () => 0.5, [], 1);
+  assertEq([bird.z, eye.z], [0, 4]);
+});
+test('3D: holding on to a cliff is not falling', () => {
+  const map = raised((x, y) => (y >= 5 ? 4 : 0)), c = body('A', 'pc', 5, 4, 2), ev = [];
+  Crucible.settleFalls([c], map, () => 0.5, ev, 1);
+  assertEq([c.z, ev.length], [2, 0]);
+});
+test('3D: a shove off a ledge drops the target; higher ground stops it', () => {
+  const map = raised((x, y) => (y >= 5 ? 4 : 0));
+  const a = body('A', 'monster', 5, 6, 4), t = body('T', 'pc', 5, 5, 4), all = [a, t], ev = [];
+  assertEq(Crucible.dropBehind(a, t, map, all), 4);
+  assertEq(Crucible.resolveShove(a, t, () => 0, ev, 1, map, all, 'push'), 'pushed');
+  Crucible.settleFalls(all, map, () => 0.5, ev, 1);
+  assertEq([t.y, t.z, t.hp < 50], [4, 0, true]);
+  const low = body('L', 'pc', 5, 4, 0), b = body('B', 'monster', 5, 3, 0);
+  assertEq(Crucible.resolveShove(b, low, () => 0, [], 1, map, [b, low], 'push'), 'blocked');
+});
+test('3D: nobody shoves or grapples something two sizes larger', () => {
+  const a = body('A', 'pc', 0, 0, 0, { sizeRank: 2 }), huge = body('H', 'monster', 1, 0, 0, { sizeRank: 4, sizeCells: 3 });
+  assertEq(Crucible.resolveShove(a, huge, () => 0, [], 1, raised(() => 0), [a, huge], 'prone'), 'too-big');
+  assertEq(Crucible.resolveGrapple(a, huge, () => 0, [], 1), false);
+  assertEq(Crucible.canManhandle(a, body('L', 'monster', 1, 0, 0, { sizeRank: 3 })), true);
+});
+test('3D: melee cannot reach a creature 15 ft up; a 10-ft reach gets 10', () => {
+  const swing = { sourceActionName: 'Swing', kind: 'attack', actionRange: 'melee', toHit: 50, reach: 5, damage: [{ dice: '1d4', mod: 0, type: 'slashing' }] };
+  const a = body('A', 'monster', 5, 5, 0), hit = (z, act) => Crucible.resolveAttackMonster(a, body('T', 'pc', 5, 6, z), act, () => 0.5, [], 1, []).hit;
+  assertEq([hit(1, swing), hit(2, swing), hit(2, { ...swing, reach: 10 }), hit(3, { ...swing, reach: 10 })], [true, false, true, false]);
+});
+test('3D: breath is aimed where it catches the most, and spares allies', () => {
+  const map = raised(() => 0), d = body('D', 'monster', 10, 10, 4, { flySpeed: 16, sizeCells: 2 });
+  const foes = [body('p1', 'pc', 10, 7, 0), body('p2', 'pc', 11, 7, 0), body('p3', 'pc', 10, 19, 0)];
+  assertEq(Crucible.bestAim(d, breath, [d, ...foes], map).enemies.map(e => e.id).sort(), ['p1', 'p2']);
+  const pals = [body('m1', 'monster', 10, 8, 0), body('m2', 'monster', 11, 8, 0), body('m3', 'monster', 9, 7, 0), body('m4', 'monster', 12, 7, 0)];
+  assertEq(Crucible.bestAim(d, breath, [d, foes[0], foes[1], ...pals], map), null, 'not worth hitting four allies');
+});
+test('3D: an area with nobody in range is saved, not wasted', () => {
+  const map = raised(() => 0), d = body('D', 'monster', 2, 2, 0), far = body('p', 'pc', 18, 18, 0);
+  assertEq(Crucible.bestAim(d, breath, [d, far], map), null);
+});
+test('3D: a ready breath weapon beats Multiattack, and the dragon flies', () => {
+  const wyrm = { name: 'Test Wyrm', cr: 8, hp: 150, ac: 17, size: 'Large', initiative: 20, fmRole: 'soldier', speed: { walk: 40, fly: 80 },
+    abilities: { str: { mod: 5 }, dex: { mod: 0 } },
+    parsedActions: [
+      { sourceActionName: 'Multiattack', kind: 'multiattack', multiattackPlan: [{ actionName: 'Rend', count: 2 }] },
+      { sourceActionName: 'Rend', kind: 'attack', actionRange: 'melee', toHit: 8, reach: 10, damage: [{ dice: '2d6', mod: 5, type: 'slashing' }] },
+      breath ] };
+  const party = [makePcMelee(5, 60, 16, 'One'), makePcMelee(5, 60, 16, 'Two'), makePcMelee(5, 60, 16, 'Three')];
+  party.forEach((p, i) => { p.id = 'q' + i; });
+  party._encounter = { map: raised((x, y) => (y >= 12 ? 4 : 0)),
+    placement: [{ id: 'pc:q0', x: 9, y: 4 }, { id: 'pc:q1', x: 11, y: 4 }, { id: 'pc:q2', x: 10, y: 5 }, { id: 'w:1', x: 10, y: 14 }] };
+  const t = Crucible.runTrial(party, [{ pickId: 'w', count: 1, monster: wyrm }], { aiHint: 'focus' }, Crucible.makeRng(4));
+  const first = t.events.find(e => e.type === 'aoe');
+  assertTrue(first && first.round === 1 && first.targets.length >= 2, 'breathes on round 1 at two or more');
+  assertTrue(t.events.some(e => e.type === 'move' && e.to.z > 0), 'and uses the air');
+  assertTrue(t.perAction.some(r => r.name === 'Test Breath' && r.totalDmg > 0), 'its damage is counted');
+});
+test('3D: walkers obey the ground everywhere, over many fights', () => {
+  const map = raised((x, y) => Math.max(0, 5 - Math.floor(Math.hypot(x - 10, y - 10) / 1.6)));
+  const orc = makeThrownTough('Climber', 40, 13);
+  for (let seed = 1; seed <= 25; seed++) {
+    const party = [makePcMelee(5, 45, 16, 'One'), makePcMelee(5, 45, 16, 'Two')];
+    party.forEach((p, i) => { p.id = 'q' + i; }); party._encounter = { map };
+    const t = Crucible.runTrial(party, [{ pickId: 'o', count: 3, monster: orc }], { aiHint: 'focus' }, Crucible.makeRng(seed));
+    for (const e of t.events) if (e.type === 'move') {
+      const z = e.to.z || 0, g = CrucibleSpatial.groundAt(map, e.to.x, e.to.y);
+      assertTrue(z === g || (z > g && CrucibleSpatial.canCling(map, e.to.x, e.to.y, z, 1)), 'floating or buried: ' + JSON.stringify(e));
+      assertTrue(CrucibleSpatial.pathCost(e.path) <= 6, 'moved too far');
+    }
+  }
+});
 </script>
 </body>
 </html>

@@ -422,6 +422,62 @@
     return 1;
   }
 
+  // ─────────── Area geometry ───────────
+  // Where an area sits and how big it is, in 5-ft cells:
+  //   { shape, size, width?, height?, range?, enemiesOnly? }
+  // shape is cone | line | cube | sphere | cylinder | emanation. A single
+  // target "within 60 feet" gives just { range }. Returns null when the text
+  // names no distance at all.
+  const FT = "[- ](?:foot|feet|ft\\.?)";
+  const RADIUS_RE   = new RegExp('(\\d+)' + FT + '[- ]?radius', 'i');
+  const LINE_RE_A   = new RegExp('(\\d+)' + FT + '[- ]long,?(?:\\s+and)?\\s+(\\d+)' + FT + '[- ]wide', 'i');
+  const LINE_RE_B   = new RegExp('(\\d+)' + FT + '[- ]wide,?(?:\\s+and)?\\s+(\\d+)' + FT + '[- ]long', 'i');
+  const LINE_RE_C   = /\bline\b[^.]{0,40}?(\d+)\s*(?:feet|ft\.?)\s+long(?:[^.]{0,20}?(\d+)\s*(?:feet|ft\.?)\s+wide)?/i;
+  const NOUN_AREA_RE = new RegExp('(\\d+)' + FT + '\\s*(cone|cube|line|emanation|sphere|cylinder)', 'i');
+  const TALL_RE     = new RegExp('(\\d+)' + FT + '[- ](?:high|tall)', 'i');
+  const EACH_NEAR_RE = /\b(?:each|every|all)\s+(?:other\s+)?(?:creatures?|enem(?:y|ies)|foes?|targets?)\b[^.:]{0,60}?\bwithin\s+(\d+)\s*(?:feet|ft\.?)(?!\s+of\s+(?:the|a|that)\s+(?:target|point|triggering))/i;
+  const WITHIN_RE   = /\bwithin\s+(\d+)\s*(?:feet|ft\.?)/i;
+  const ON_SELF_RE  = /\b(?:originating\s+from|centered\s+on|around)\s+(?:it(?:self)?|him(?:self)?|her(?:self)?|them(?:self|selves)?|the\s+(?!point|target|creature|space|area|spot)\w+)/i;
+  const FOES_ONLY_RE = /\b(?:each|every|all)\s+(?:enem(?:y|ies)|foes?|hostile)\b|\bof\s+(?:its|his|her|their|the\s+[\w ]{2,30}?['’]s?)\s+choice\b/i;
+
+  function detectArea(body) {
+    body = String(body || '');
+    const cells = ft => Math.max(1, Math.round(Number(ft) / 5));
+    const out = {};
+    const near = body.match(WITHIN_RE);
+    const lineA = body.match(LINE_RE_A), lineB = body.match(LINE_RE_B), lineC = body.match(LINE_RE_C);
+    const radius = body.match(RADIUS_RE), noun = body.match(NOUN_AREA_RE), each = body.match(EACH_NEAR_RE);
+    const isLine = /\bline\b/i.test(body);
+    // Eye rays and the like: a menu of single-target effects, one of which may
+    // mention an area of its own.
+    if (near && /\bone\s+of\s+the\s+following\b/i.test(body)) return { range: cells(near[1]) };
+    if (isLine && (lineA || lineB || lineC)) {
+      const m = lineA || lineB || lineC;
+      out.shape = 'line';
+      out.size  = cells(lineA || !lineB ? m[1] : m[2]);
+      out.width = cells((lineA || !lineB ? m[2] : m[1]) || 5);
+    } else if (radius) {
+      const cyl = /\bcylinder\b/i.test(body), tall = body.match(TALL_RE);
+      out.shape = ON_SELF_RE.test(body) ? 'emanation' : cyl ? 'cylinder' : 'sphere';
+      out.size = cells(radius[1]);
+      if (out.shape === 'cylinder' && tall) out.height = cells(tall[1]);
+    } else if (noun) {
+      out.shape = noun[2].toLowerCase();
+      out.size = cells(noun[1]);
+      if (out.shape === 'line') out.width = 1;
+    } else if (each) {
+      out.shape = 'emanation';
+      out.size = cells(each[1]);
+    } else if (near) {
+      return { range: cells(near[1]) };
+    } else return null;
+    // How far away it can be placed. "within N feet" also turns up inside an
+    // area's own wording, so only the placeable shapes use it.
+    if (['sphere', 'cylinder', 'cube'].includes(out.shape)) out.range = near ? cells(near[1]) : (out.shape === 'cube' ? 1 : 6);
+    if (FOES_ONLY_RE.test(body)) out.enemiesOnly = true;
+    return out;
+  }
+
   function detectCondition(body) {
     const low = body.toLowerCase();
     for (const c of CONDITIONS) {
@@ -432,7 +488,35 @@
     return null;
   }
 
+  // "Shoots one of the following rays (roll 1d10): • Charm Ray. Wisdom Saving
+  // Throw … • …": each option is its own save. Reading the text as a whole
+  // would add every option's damage together.
+  const MENU_RE = /\bone\s+of\s+the\s+following\b[^•]*?\broll\s+(?:a\s+|1)?d\d+/i;
+  function tryMenu(actionName, body) {
+    if (!MENU_RE.test(body)) return null;
+    const [intro, ...parts] = body.split('•');
+    const menu = parts.map(t => {
+      const m = t.trim().match(/^([^.]{2,40})\.\s+([\s\S]+)$/);
+      const p = m && (trySave(m[1].trim(), m[2]) || tryAutoDamage(m[1].trim(), m[2]));
+      return p || (m ? { sourceActionName: m[1].trim(), kind: 'none' } : null);
+    }).filter(Boolean);
+    if (menu.filter(p => p.kind === 'save').length < 2) return null;
+    const near = detectArea(intro);
+    // "Shoots … at a target": single-target, whatever else an option mentions
+    // ("disintegrates a 10-foot Cube of it").
+    const ray = /\bat\s+(?:a|one)\s+(?:target|creature)\b/i.test(intro);
+    for (const p of menu) {
+      if (ray) { p.shape = null; delete p.size; }
+      if (!p.shape && near && near.range) p.range = near.range;
+    }
+    const first = menu.find(p => p.kind === 'save');
+    return { ...first, sourceActionName: actionName, aoeTargets: 1, shape: null, size: undefined,
+             damageOnFail: [], damageOnSave: [], condition: null, ...(near || {}), menu };
+  }
+
   function trySave(actionName, body) {
+    const menu = tryMenu(actionName, body);
+    if (menu) return menu;
     let ability = null, dc = null;
     const a = body.match(SAVE_RE_A);
     if (a) { dc = parseInt(a[1], 10); ability = ABILITY_3[a[2].toLowerCase()]; }
@@ -453,6 +537,7 @@
       saveAbility: ability,
       saveDc: dc,
       aoeTargets: aoeTargetsFromShape(body),
+      ...detectArea(body),
       effectOnFail: hasDamage ? 'damage' : (cond ? 'condition' : 'damage'),
       damageOnFail: dmgFail,
       damageOnSave: halfOnSave ? dmgFail.map(d => ({ ...d, half:true })) : [],
@@ -545,6 +630,7 @@
       saveAbility: null,
       saveDc: null,
       aoeTargets: aoe ? Math.max(2, aoeTargetsFromShape(body)) : 1,
+      ...detectArea(body),
       effectOnFail: 'damage',
       damageOnFail: dmg,
       damageOnSave: [],
@@ -852,6 +938,20 @@
       }
     }
     resolveMultiattackPlans(monster);
+    // Actions saved before areas had a shape: add it from the text. A DM who
+    // picks "single target" stores shape:null, which is left alone.
+    for (const pa of monster.parsedActions) {
+      if (pa.kind === 'save' && pa.menu === undefined && pa.parsedBy !== 'manual') {
+        const src = buckets.map(([, arr]) => Array.isArray(arr) && arr.find(a => a && a.name === pa.sourceActionName)).find(Boolean);
+        const menu = src && tryMenu(pa.sourceActionName, String(src.body || ''));
+        if (menu) { Object.assign(pa, menu); continue; }
+      }
+      if (pa.kind !== 'save' || pa.shape !== undefined || pa.range !== undefined) continue;
+      for (const [, arr] of buckets) {
+        const src = Array.isArray(arr) && arr.find(a => a && a.name === pa.sourceActionName);
+        if (src) { Object.assign(pa, detectArea(src.body)); break; }
+      }
+    }
     // Saved Crucible edits carry a copy of whatever the parser read at the
     // time. Refresh it unless the DM changed it (manual, or for older records
     // a different amount or different damage types).
@@ -866,6 +966,7 @@
   const CrucibleParser = {
     parseAction,
     parseRegeneration,
+    detectArea,
     parseAllMonsterActions,
     _today: today,
   };

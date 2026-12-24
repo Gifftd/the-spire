@@ -690,6 +690,45 @@ test('Thrown: pure melee weapon (no range, no keyword) is NOT thrown', () => {
   assertEq(out.actionRange, 'melee');
   assertTrue(!('thrown' in out) || out.thrown === undefined, 'pure melee must not be flagged thrown');
 });
+
+// ─────────── Area geometry (sizes in 5-ft cells) ───────────
+const area = t => JSON.stringify(CrucibleParser.detectArea(t));
+test('detectArea: cones and lines', () => {
+  assertEq(area('Each creature in a 60-foot Cone.'), '{"shape":"cone","size":12}');
+  assertEq(area('Each creature in a 90-foot-long, 10-foot-wide Line.'), '{"shape":"line","size":18,"width":2}');
+  assertEq(area('A bolt in a 5-foot-wide, 30-foot-long line.'), '{"shape":"line","size":6,"width":1}');
+  assertEq(area('It breathes in a line that is 60 feet long and 5 feet wide.'), '{"shape":"line","size":12,"width":1}');
+});
+test('detectArea: placed areas carry their range', () => {
+  assertEq(area('Each creature in a 20-foot-radius Sphere centered on a point within 120 feet.'), '{"shape":"sphere","size":4,"range":24}');
+  assertEq(area('A 10-foot-radius, 40-foot-high Cylinder on a point it can see within 60 feet.'), '{"shape":"cylinder","size":2,"height":8,"range":12}');
+});
+test('detectArea: around itself, and enemies only', () => {
+  assertEq(area('Each creature in a 10-foot Emanation originating from the thing.'), '{"shape":"emanation","size":2}');
+  assertEq(area('A burst in a 20-foot-radius sphere centered on itself.'), '{"shape":"emanation","size":4}');
+  assertEq(area('Each enemy within 30 feet of it takes damage.'), '{"shape":"emanation","size":6,"enemiesOnly":true}');
+});
+test('detectArea: one target at a distance, a menu of rays, or nothing', () => {
+  assertEq(area('One creature it can see within 60 feet.'), '{"range":12}');
+  assertEq(area('One of the following rays at a target within 120 feet: a ray that destroys a 10-foot Cube.'), '{"range":24}');
+  assertEq(area('Each other creature within 5 feet of the target takes damage.'), '{"range":1}');
+  assertEq(area('One creature it is grappling.'), 'null');
+});
+test('saved actions from before areas get one; a DM choice of single target stays', () => {
+  const m = () => ({ abilities: {}, actions: [{ name: 'Gust', body: 'Strength Saving Throw: DC 12, each creature in a 30-foot Cone. Failure: 7 (2d6) Cold damage.' }] });
+  const a = m(); a.parsedActions = [{ sourceActionName: 'Gust', kind: 'save', saveDc: 99 }];
+  CrucibleParser.parseAllMonsterActions(a);
+  assertEq([a.parsedActions[0].shape, a.parsedActions[0].size, a.parsedActions[0].saveDc].join(), 'cone,6,99');
+  const b = m(); b.parsedActions = [{ sourceActionName: 'Gust', kind: 'save', saveDc: 12, shape: null }];
+  CrucibleParser.parseAllMonsterActions(b);
+  assertEq(b.parsedActions[0].shape, null);
+});
+
+test('a random menu of rays is read ray by ray, not summed', () => {
+  const p = CrucibleParser.parseAction('Test Rays', 'It shoots one of the following rays at a target within 90 feet (roll 1d3): • Hot Ray. Dexterity Saving Throw: DC 12. Failure: 7 (2d6) Fire damage. • Cold Ray. Constitution Saving Throw: DC 13. Failure: 9 (2d8) Cold damage. • Sleep Ray. Wisdom Saving Throw: DC 14. Failure: The target has the Unconscious condition.');
+  assertEq([p.kind, p.range, p.damageOnFail.length, p.menu.length].join(), 'save,18,0,3');
+  assertEq(p.menu.map(o => [o.sourceActionName, o.saveDc, o.range, o.damageOnFail.length].join(':')).join(), 'Hot Ray:12:18:1,Cold Ray:13:18:1,Sleep Ray:14:18:0');
+});
 </script>
 </body>
 </html>
